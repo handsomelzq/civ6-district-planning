@@ -7,7 +7,7 @@ import { planDistrict } from "../src/planning.ts";
 import { sandboxBoard } from "../web/presets.ts";
 import { heatGrades, toggleSite, siteComparison, sitePanel } from "../web/sites.ts";
 import { renderMap } from "../web/render.ts";
-import { CHAPTERS, LESSONS, readStars, saveStars, challengeRemaining, challengeStatus } from "../web/challenge.ts";
+import { relocationPlan, CHAPTERS, LESSONS, readStars, saveStars, challengeRemaining, challengeStatus } from "../web/challenge.ts";
 import { loadLevels } from "../web/levels.ts";
 
 const board = { ...sandboxBoard(), 已解锁科技: new Set(["TECH_WRITING"]) };
@@ -70,7 +70,7 @@ test("四章覆盖全部关卡，每关三档提示，按预览合法落位可�
     let b = level.初始局面;
     for (const step of oracle.cases.find((c: { 关卡id: string }) => c.关卡id === id).最优布局) {
       const remaining = challengeRemaining(level, b);
-      const p = planDistrict(R, b, step.区域, { mode: "挑战", challengeBudgetRemaining: remaining });
+      const p = level.约束类型 === "迁址" ? relocationPlan(R,level,b,step.区域)! : planDistrict(R, b, step.区域, { mode: "挑战", challengeBudgetRemaining: remaining });
       const selected = toggleSite(p, [], step.坐标);
       assert.deepEqual(selected, [step.坐标], id + " " + step.坐标);
       assert.equal(challengeRemaining(level,b), remaining);

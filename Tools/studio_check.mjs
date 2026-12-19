@@ -92,6 +92,7 @@ function main() {
       ["Git staged whitespace", "git", ["diff", "--cached", "--check"]],
     ];
     if (mode === "gate") commands.push(
+      ["Level quality", process.execPath, ["Tools/level_quality.mjs"]],
       ["Existing CI motif check", python, ["Tools/motif_check.py"]],
       ["Config delivery", python, ["Tools/check_config.py", "--delivery"]],
     );

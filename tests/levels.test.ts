@@ -17,6 +17,11 @@ import { fmt, cmp } from "../src/rational.ts";
 import { withDistrict, type BoardState } from "../src/board.ts";
 import { parseKey } from "../src/hex.ts";
 import { parseCsv, parseList } from "../src/csv.ts";
+function relocateSource(b: BoardState, id: string): BoardState {
+  const tiles = new Map(b.tiles);
+  for (const [k,t] of tiles) if (t.区域 === id) tiles.set(k,{ ...t, 区域: undefined });
+  return { ...b, tiles };
+}
 import { R, board } from "./helpers.ts";
 import { loadLevels } from "../web/levels.ts";
 
@@ -85,6 +90,7 @@ describe(`关卡阈值对账（${CASES.length} 关）`, () => {
 
       // 2. 按最优布局放置
       for (const step of c.最优布局) {
+        if (level["约束类型"] === "迁址") b = relocateSource(b, step.区域);
         b = withDistrict(b, parseKey(step.坐标), step.区域, R.removedByDistrict);
       }
 
@@ -126,15 +132,16 @@ describe(`关卡阈值对账（${CASES.length} 关）`, () => {
       }
       let b: BoardState = board(spec as never, { 文明: civ });
       for (const s of fx.最优布局) {
+        if (LEVEL_BY_ID.get(fx.关卡id)?.["约束类型"] === "迁址") b = relocateSource(b, s.区域);
         b = withDistrict(b, parseKey(s.坐标), s.区域, R.removedByDistrict);
       }
       return evaluate(R, b);
     };
-    // 韩国的布局给德国：应当远低于德国自己的最优（9.5）
+    // 韩国的布局给德国：应当远低于德国自己的最优
     const korToGer = Number(fmt(total(build(l09, "CIVILIZATION_GERMANY"), "科技")));
     assert.ok(korToGer < Number(l08.最优产出["科技"]),
       `韩国布局在德国下得 ${korToGer}，没有低于德国自己的最优 ${l08.最优产出["科技"]}`);
-    // 德国的布局给韩国：应当远低于韩国自己的最优（20）
+    // 德国的布局给韩国：应当远低于韩国自己的最优
     const gerToKor = Number(fmt(total(build(l08, "CIVILIZATION_KOREA"), "科技")));
     assert.ok(gerToKor < Number(l09.最优产出["科技"]),
       `德国布局在韩国下得 ${gerToKor}，没有低于韩国自己的最优 ${l09.最优产出["科技"]}`);

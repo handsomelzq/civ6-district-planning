@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { R, board } from "./helpers.ts";
 import { loadLevels } from "../web/levels.ts";
-import { goalFocus, challengeStatus, challengeReview, FEATURED_LEVELS, LESSONS, playtestRecord } from "../web/challenge.ts";
+import { relocationPlan, goalFocus, challengeStatus, challengeReview, FEATURED_LEVELS, LESSONS, playtestRecord } from "../web/challenge.ts";
 import { withDistrict } from "../src/board.ts";
 import { parseKey } from "../src/hex.ts";
 import { rat } from "../src/rational.ts";
@@ -28,7 +28,8 @@ test("五个代表关都有三档提示，逐步合法放置可达三星，记�
     assert.equal(challengeStatus(R, lv, lv.初始局面, palette).terminal, false, id);
     let b = lv.初始局面;
     for (const step of oracle.cases.find((c: any) => c.关卡id === id).最优布局) {
-      b = withDistrict(b, parseKey(step.坐标), step.区域, R.removedByDistrict);
+      b = lv.约束类型 === "迁址" ? relocationPlan(R,lv,b,step.区域)!.options.get(step.坐标)!.board :
+        withDistrict(b, parseKey(step.坐标), step.区域, R.removedByDistrict);
     }
     const result = challengeStatus(R, lv, b, palette);
     assert.equal(result.stars, 3, id);

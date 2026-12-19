@@ -139,7 +139,7 @@ def level(lid, name, board, palette, budget, kind, motif, note, civ="CIVILIZATIO
     print("    最优前沿 " + "  ".join("k=%d:%s" % (k, fmt(v)) for k, (v, _) in sorted(fr.items())))
     print("    星级阈值（产出值）：一星 %s（＝目标）  二星 %s  三星 %s（＝最优）%s"
           % (fmt(T), fmt(star2), fmt(star3),
-             "" if tiers == 3 else "　⚠️ V−T<1，只有两档"))
+             "" if tiers == 3 else "　合并档位"))
     print("    达标最少 %d 步（约束值 %d）" % (need, budget))
     if kind == "普通":
         print("    %s" % ("✅ 贪心失败，关卡成立" if G < T else "❌ 贪心达标，关卡不合格"))
@@ -180,12 +180,14 @@ def mlevel(lid, name, board, palette, budget, kind, motif, note, yields,
 
     # B＝最均衡的可达布局（各产出相对自己上界的最低占比最高的那一点）
     _, B = max(layouts, key=lambda pv: (balance(pv[1]), sum(pv[1].values())))
-    # 目标向量 T＝B 每一项各降一个最小步长（0.5）。
-    #   为什么不直接用 B：B 就是均衡方向上的帕累托极点，拿它当目标会让
-    #   「达标布局的合计上限」恰好等于「目标合计」，三档星级全部重合，评级失效。
-    #   降一步之后 B 仍然满足 T（逐项支配），所以可达性由 B 作证；而 B 与 T 之间
-    #   那一档空间就是星级的用武之地。
-    T = dict((y, max(Fraction(0), B[y] - Fraction(1, 2))) for y in yields)
+    # 从可达值中选目标。普通关检查通过的合计至少三档。教学关必须同时触发两条规则。
+    T = {y: max((v[y] for _, v in layouts if v[y] < B[y]), default=B[y]) for y in yields}
+    if kind == "教学":
+        T = B.copy()
+    if lid == "L-10":
+        # 书院不受损，圣地至少获得一次广场叠加的等值收益。
+        faith = sorted({v["信仰"] for _, v in layouts if v["科技"] == B["科技"]})
+        T = {"科技": B["科技"], "信仰": faith[-3]}
     sumT = sum(T.values(), Fraction(0))
 
     g_board, steps = greedy(R, board, palette, budget, None, civ,
@@ -196,9 +198,11 @@ def mlevel(lid, name, board, palette, budget, kind, motif, note, yields,
 
     passing = [(p, v) for p, v in layouts if all(v[y] >= T[y] for y in yields)]
     star3 = max(sum(v.values()) for _, v in passing)
-    mid = Fraction(int((sumT + (star3 - sumT) / 2) * 2 + Fraction(1, 2)), 2)
-    star2 = mid if sumT < mid < star3 else star3
-    tiers = 3 if star2 < star3 else 2
+    scores = sorted(set(sum(v.values()) for _, v in passing))
+    if kind == "普通" and len(scores) < 3:
+        raise ValueError("%s 达标布局仅有 %s 档" % (lid, len(scores)))
+    star2 = scores[len(scores) // 2]
+    tiers = len(scores)
     best_plan = max(passing, key=lambda pv: sum(pv[1].values()))[0]
     need = min(len(p) for p, _ in passing)
 
@@ -220,11 +224,11 @@ def mlevel(lid, name, board, palette, budget, kind, motif, note, yields,
     print("    %s" % note)
     print("    各产出单独上界 " + "  ".join("%s≤%s" % (y, fmt(U[y])) for y in yields))
     print("    最均衡的可达布局 B " + "  ".join("%s=%s" % (y, fmt(B[y])) for y in yields))
-    print("    目标向量 T＝B 各降 0.5 " + "  ".join("%s≥%s" % (y, fmt(T[y])) for y in yields)
+    print("    目标向量 T " + "  ".join("%s≥%s" % (y, fmt(T[y])) for y in yields)
           + "　合计 %s" % fmt(sumT))
     print("    贪心（封顶求和标量化）得到 " + "  ".join("%s=%s" % (y, fmt(Gv[y])) for y in yields))
     print("    星级阈值（合计产出）：一星 %s（＝目标合计）  二星 %s  三星 %s%s"
-          % (fmt(sumT), fmt(star2), fmt(star3), "" if tiers == 3 else "　⚠️ 只有两档"))
+          % (fmt(sumT), fmt(star2), fmt(star3), "" if tiers == 3 else "　教学关达标即三星"))
     print("    达标最少 %d 步（约束值 %d）" % (need, budget))
     print("    最优（达标布局中合计最高） %s"
           % [(p, R.name(effective(R, d, civ))) for p, d in best_plan])
@@ -246,13 +250,13 @@ level("L-01", "读山", make((0, 0), mountains=[(2, 0), (2, -1), (-2, 0), (-2, 1
 
 # ── L-02 教学 · 标准档相邻（区域之间每 2 个 +1）────────────────────
 level("L-02", "抱团", make((0, 0), water=OUTER),
-      [CAMPUS, HOLY, GOV], 3, "教学", "无",
+      [CAMPUS, HOLY, COMMERCIAL], 3, "教学", "无",
       "全图无山无林。学院通过相邻的其他区域获得标准档加成，放成一团比孤立放置更高。")
 
 # ── L-03 教学 · 政府广场（自身零产出，给每个邻居 +1）───────────────
-level("L-03", "枢纽", make((0, 0), water=OUTER),
-      [CAMPUS, GOV, HOLY], 3, "教学", "无",
-      "政府广场自己不产科技，但给相邻学院 +1。学会「有的区域价值在别人身上」。")
+mlevel("L-03", "枢纽", make((0, 0), water=OUTER,
+       districts=[((-1, 0), CAMPUS), ((1, -1), HOLY)]),
+       [GOV], 1, "教学", "无", "把市政广场放在学院和圣地的共同邻格。", ["科技", "信仰"])
 
 # ── L-04 母题 A · 争格 ── **故意保留的反向回归用例** ────────────────
 # 母题 A 已删除（关卡设计.md §2.2）：它只能靠贪心的平局打破来"通过"。
@@ -316,11 +320,39 @@ level("L-08", "成团",
       e_board(), [CAMPUS, GOV, HOLY, COMMERCIAL, THEATER], 5, "普通", "E",
       "常规文明版。学院要抱团、要贴山；五种区域各一座，最优仍集中在东侧协同块。")
 
-level("L-09", "各自为政",
-      e_board(), [CAMPUS, GOV, HOLY, COMMERCIAL, THEATER], 5, "对照", "E",
-      "与 L-08 同一片地形，换韩国。书院固定 +4 但每相邻一区域 −1，且完全不吃山脉；"
-      "在五种区域各一座的约束下，最优结构转向分散。",
-      civ="CIVILIZATION_KOREA", leader="LEADER_SEONDEOK")
+# 继承德国的三星样板。每个辅助区域最多移动一次，只枚举改址后的新增格。
+def relocation_level(previous):
+    original = previous["fr"][5][1]
+    board = e_board()
+    for p, district in original:
+        board = board.copy_with(p, district)
+    civ = "CIVILIZATION_KOREA"
+    movable = [HOLY, COMMERCIAL, THEATER]
+    def moved(plan):
+        result = board
+        for pos, district in original:
+            if district in [d for _, d in plan]:
+                result = result.copy_with(pos, None)
+        for pos, district in plan:
+            result = result.copy_with(pos, district)
+        return result
+    def science(plan):
+        return apply_plan(dict(board=moved(plan), civ=civ), [])
+    import itertools
+    fr = {}
+    for n in (1, 2, 3):
+        plans = [list(zip(spots, ds)) for ds in itertools.combinations(movable, n)
+                 for spots in itertools.permutations(sorted(board.empties(R)), n)]
+        fr[n] = max(((science(p), p) for p in plans), key=lambda pair: pair[0])
+    targets = [fr[n][0] for n in (1,2,3)]
+    assert science([]) < targets[0] < targets[1] < targets[2]
+    LEVELS.append(dict(lid="L-09", name="各自为政", board=board, budget=3,
+        T=targets[0], G=targets[2], V=targets[2], fr=fr, need=1, star3=targets[2],
+        star2=targets[1], tiers=3, kind="对照", palette=movable, goal_kind="单一产出达标",
+        goal_types=YT, goal_value=fmt(targets[0]), baseline=fmt(targets[2]),
+        motif="E", note="迁出书院旁的三个普通区域。", civ=civ, leader="LEADER_SEONDEOK",
+        steps=[], relocation=True, final=moved(fr[3][1])))
+
 
 # ── L-07 / L-10 母题 B+C · 多产出 ───────────────────────────────────
 # 协同块转到南侧（把 L-06 的菱形绕原点转 60°：(q,r) → (-r, q+r)），5 个诱饵。
@@ -367,16 +399,23 @@ def apply_plan(L, plan):
     同一把尺子，见 §7.4）。
     """
     b = L["board"]
+    for p, t in b.tiles.items():
+        if t["区域"]:
+            b = b.copy_with(p, effective(R, t["区域"], L["civ"]))
     for p, d0 in plan:
         b = b.copy_with(p, effective(R, d0, L["civ"]))
     tot = eval_board(R, b, L["civ"])[0]
     return sum((tot.get(y, Fraction(0)) for y in yields_of(L)), Fraction(0))
 
 
+relocation_level(next(L for L in LEVELS if L["lid"] == "L-08"))
+
+
 def unlocked_for(L):
     """返回覆盖本关候选区域前置的最小科技 / 市政集合。"""
     techs, civics = set(), set()
-    for raw_id in L["palette"]:
+    for raw_id in L["palette"] + [t["区域"] for t in L["board"].tiles.values()
+                                  if t["区域"] and t["区域"] != CENTER]:
         row = R.districts.get(effective(R, raw_id, L["civ"]))
         if row is None:
             continue
@@ -429,7 +468,13 @@ def cross_check():
                  B["lid"], B["civ"].replace("CIVILIZATION_", ""), B["budget"]))
         for X, Y in ((A, B), (B, A)):
             plan = X["fr"][X["budget"]][1]
-            cross = apply_plan(Y, plan)
+            # 比较完整布局，不能把迁移关的初始区域重复带入另一关。
+            source = X.get("final", X["board"])
+            fixed = [(p,t["区域"]) for p,t in source.tiles.items() if t["区域"] and t["区域"] != CENTER]
+            layout = fixed if X.get("relocation") else fixed + plan
+            empty = Board({p: dict(t, 区域=t["区域"] if t["区域"] == CENTER else None)
+                           for p,t in Y["board"].tiles.items()})
+            cross = apply_plan(dict(Y, board=empty), layout)
             drop = (Y["V"] - cross) / Y["V"] if Y["V"] else Fraction(0)
             good = cross < Y["V"]
             print("    %s 把 %s 的最优布局给 %s：%s（%s 自己的最优 %s，劣化 %.0f%%）"
@@ -438,8 +483,10 @@ def cross_check():
                      fmt(cross), Y["lid"], fmt(Y["V"]), 100.0 * float(drop)))
             if not good and gated:
                 ok = False
-        sa = {p for p, _ in A["fr"][A["budget"]][1]}
-        sb = {p for p, _ in B["fr"][B["budget"]][1]}
+        def occupied(L):
+            fixed = {p for p,t in L.get("final", L["board"]).tiles.items() if t["区域"] and t["区域"] != CENTER}
+            return fixed | {p for p, _ in L["fr"][L["budget"]][1]}
+        sa, sb = occupied(A), occupied(B)
         print("    两最优布局的格子交集：%s（越小越说明结构不同）"
               % (sorted(sa & sb) or "空集"))
     # 对照关必须真的找到了伙伴
@@ -475,11 +522,11 @@ def emit():
         unlocked_techs, unlocked_civics = unlocked_for(L)
         # 人口配额采用 floor(人口 / 3) + 1；给本关最多可放置的预算留足
         # 专业化区域空间。挑战预算仍是独立的 Demo 操作预算。
-        population = max(4, 3 * (L["budget"] - 1))
+        population = 12 if L.get("relocation") else max(4, 3 * (L["budget"] - 1))
         lv.append([L["lid"], L["name"], L["civ"], L["leader"],
                    unlocked_techs, unlocked_civics, "%d,%d" % center, population,
                    L["goal_kind"], L["goal_types"], L["goal_value"],
-                   "区域数", L["budget"],
+                   "迁址" if L.get("relocation") else "区域数", L["budget"],
                    fmt(L["star3"]), fmt(L["star2"]), L["kind"],
                    L["motif"], L["baseline"]])
         for p in sorted(L["board"].tiles):
@@ -516,7 +563,10 @@ def emit_level_oracle():
             continue                      # 不合格的关卡不入表，也不进 fixture
         plan = L["fr"][L["budget"]][1]
         yields = sorted(L["targets"]) if "targets" in L else [YT]
-        b = L["board"]
+        b = L.get("final", L["board"])
+        for p, t in b.tiles.items():
+            if t["区域"]:
+                b = b.copy_with(p, effective(R, t["区域"], L["civ"]))
         for p, d0 in plan:
             b = b.copy_with(p, effective(R, d0, L["civ"]))
         tot = eval_board(R, b, L["civ"])[0]

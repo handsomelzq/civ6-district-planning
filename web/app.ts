@@ -13,7 +13,7 @@ import { heatGrades, toggleSite, sitePanel } from "./sites.ts";
 import { planDistrict } from "../src/planning.ts";
 import { bindMapView } from "./map_view.ts";
 import { compareBoards, compareYields } from "../src/compare.ts";
-import { goalFocus, CHAPTERS, readStars, saveStars, LESSONS, challengeRemaining, challengeStatus, challengeReview, playtestRecord } from "./challenge.ts";
+import { relocations, relocationPlan, goalFocus, CHAPTERS, readStars, saveStars, LESSONS, challengeRemaining, challengeStatus, challengeReview, playtestRecord } from "./challenge.ts";
 import {
   evaluate, SUPPORTED_POLICY_IDS, SUPPORTED_BELIEF_IDS, type YieldTree,
 } from "../src/evaluate.ts";
@@ -63,11 +63,7 @@ const progressionName = (id: string): string =>
 
 // ── 可放置的区域调色板 ────────────────────────────────────────────────
 // 只列首期用到的区域。取自 districts.csv，不硬编码名称。
-const PALETTE = [
-  "DISTRICT_CAMPUS", "DISTRICT_HOLY_SITE", "DISTRICT_GOVERNMENT",
-  "DISTRICT_COMMERCIAL_HUB", "DISTRICT_THEATER", "DISTRICT_INDUSTRIAL_ZONE",
-  "DISTRICT_ENCAMPMENT", "DISTRICT_HARBOR", "DISTRICT_AQUEDUCT",
-].filter((d) => rules.districts.has(d));
+import { PALETTE } from "./palette.ts";
 
 const CIVS: [string, string][] = [
   ["CIVILIZATION_GERMANY", "德国 · 汉萨"],
@@ -177,6 +173,10 @@ function refreshPlan() {
   if (plan && plan.board === app.board && plan.district === app.brush.id &&
       plan.context.mode === app.mode && plan.context.selectedCityId === selectedCityId &&
       plan.context.challengeBudgetRemaining === challengeBudgetRemaining) return;
+  if (app.level?.约束类型 === "迁址") {
+    plan = relocationPlan(rules,app.level,app.board,app.brush.id);
+    return;
+  }
   plan = planDistrict(rules, app.board, app.brush.id, { mode: app.mode, selectedCityId, challengeBudgetRemaining });
 }
 
@@ -270,6 +270,11 @@ function onClick(p: Axial, confirmSite = false) {
   const k = key(p);
   if (!app.board.tiles.has(k)) return;
   const b = app.brush;
+  if (app.level?.约束类型 === "迁址") {
+    const source = [...relocations(app.level,app.board)].find(([,id]) => id === k);
+    if (source) { app.brush = {kind:"区域",id:source[0]}; render(); return; }
+    if (b.kind !== "区域") return;
+  }
   if (b.kind === "区域") {
     const issues = plan?.blocked.get(k);
     if (issues) { showPlacementAlert(issues); return; }
@@ -291,6 +296,10 @@ function onClick(p: Axial, confirmSite = false) {
     app.board = next;
   }
   app.selected = p;
+  if (app.level?.约束类型 === "迁址") {
+    const id = [...relocations(app.level,app.board).keys()][0];
+    if (id) app.brush = {kind:"区域",id};
+  }
   if (app.mode === "挑战") runMoves++;
   checkSettlement();
   render();
@@ -327,7 +336,7 @@ function renderTools(preview?: ReadonlyMap<string, Rat>) {
     info += best ? `<span>可建 ${preview.size} 格</span><b style="color:${yieldColor(app.focusYield)}">${esc(app.focusYield)}最高 ${signed(best)}</b>`
       : "<span>当前无可建地块</span>";
   }
-  $("placement-summary").innerHTML = info;
+  $("placement-summary").innerHTML = (plan?.origin ? "迁出 ("+plan.origin+") · " : "") + info;
   $("site-tools").hidden = !preview?.size;
   $("heat-toggle").setAttribute("aria-pressed", String(heatOn));
   $("compare-sites").setAttribute("aria-pressed", String(comparing));
@@ -349,6 +358,11 @@ function renderTools(preview?: ReadonlyMap<string, Rat>) {
 function render() {
   if (app.mode === "挑战" && !app.level) return;
   if (lastPlacement?.board !== app.board) lastPlacement = undefined;
+  if (app.level?.约束类型 === "迁址") {
+    const remaining = relocations(app.level,app.board);
+    if (remaining.size && (app.brush.kind !== "区域" || !remaining.has(app.brush.id)))
+      app.brush = { kind:"区域", id:[...remaining.keys()][0] };
+  }
   const previousPlan = plan;
   refreshPlan();
   if (!plan || plan !== previousPlan) stopComparing();
@@ -365,7 +379,7 @@ function render() {
   const preview = plan?.deltas(app.focusYield);
   $("map").classList.toggle("all-blocked", !!plan && !plan.options.size);
   $("map").innerHTML = renderMap(rules, app.board, {
-    selected: app.selected, hovered: app.hovered,
+    selected: plan?.origin ? parseKey(plan.origin) : app.selected, hovered: app.hovered,
     preview, 预览产出: app.focusYield,
     grades: heatOn && preview ? heatGrades(preview) : undefined, sites: candidates,
     blocked: blockedMap(), selectedCity: app.mode === "自由" ? app.selectedCity : undefined,
@@ -477,7 +491,7 @@ function modeBar(tree: YieldTree): string {
       <span class="chip">目标合计 ${fmt(score)} · ${tier}</span>
       <span class="chip">${esc(rules.name(lv.文明))}</span>
       <span class="chip">剩余配额 <b>${left}</b> / ${lv.约束值}</span>
-    </div>${bars}${app.settled ? "" : removalButton({ kind: "移除" }, "移除区域")}${settleHtml(tree)}`;
+    </div>${bars}${lv.约束类型 === "迁址" ? "保留书院和市政广场，选择邻区再点空地迁址。" : app.settled ? "" : removalButton({ kind: "移除" }, "移除区域")}${settleHtml(tree)}`;
 }
 
 function cityTotals(tree: YieldTree): string {
@@ -531,6 +545,17 @@ function settleHtml(tree: YieldTree): string {
       <button id="tolist">返回关卡表</button></div></div>`;
 }
 
+function availableTools() {
+  if (!app.level) return PALETTE;
+  if (app.level.约束类型 === "迁址") return [...relocations(app.level,app.board).keys()];
+  return PALETTE.filter(id => {
+    const district = rules.districts.get(rules.effective(id,app.board.文明));
+    if (!district || [...app.level!.初始局面.tiles.values()].some(t=>t.区域===id)) return false;
+    const missing = missingResearch(district,app.board);
+    return !missing.techs.length && !missing.civics.length;
+  });
+}
+
 function paletteHtml(): string {
   const btn = (b: Brush, label: string, sub = "") => {
     const on = JSON.stringify(app.brush) === JSON.stringify(b);
@@ -544,13 +569,13 @@ function paletteHtml(): string {
       ${icon ? `<img class="pb-icon" src="${icon}" alt="" onerror="this.hidden=true">` : ""}
       <span>${esc(label)}${sub ? `<i>${esc(sub)}</i>` : ""}</span></button>`;
   };
-  const districts = PALETTE.map((d) => {
+  const districts = availableTools().map((d) => {
     const eff = rules.effective(d, app.board.文明);
     const nm = rules.name(eff);
     return btn({ kind: "区域", id: d }, nm,
       eff !== d ? `替换 ${rules.name(d)}` : "");
   }).join("");
-  let html = `<div class="pgroup"><h4>放置区域</h4><div class="prow">${districts}</div></div>`;
+  let html = `<div class="pgroup"><h4>${app.level?.约束类型==="迁址" ? "选择迁出区域" : "放置区域"}</h4><div class="prow">${districts}</div></div>`;
   if (app.mode === "自由") {
     html += `<div class="pgroup"><h4>城市编辑</h4><div class="prow">${
       btn({ kind: "城市中心" }, "移动城市中心", "当前城市")}</div></div>`;
@@ -590,7 +615,7 @@ function levelListHtml(): string {
       const stars = bestStars.get(id) ?? 0;
       return `<button class="play route-card" data-lv="${id}" ${lv.可开始 ? "" : "disabled"}>
         <img src="${localIconSrc(icon)}" alt="">
-        <div><small>${id} · ${lv.约束值} 次放置</small><b>${esc(LESSONS[id].title)}</b><span>${esc(goalText(lv))}</span></div>
+        <div><small>${id} · ${lv.约束值} 次${lv.约束类型==="迁址"?"迁址":"放置"}</small><b>${esc(LESSONS[id].title)}</b><span>${esc(goalText(lv))}</span></div>
         <em aria-label="最佳 ${stars} 星">${"★".repeat(stars)}<i>${"☆".repeat(3-stars)}</i></em>
       </button>`;
     }).join("");
@@ -606,6 +631,7 @@ function levelListHtml(): string {
     这是关卡有规划含量的可计算定义（关卡设计 §1）。教学关与对照关各有自己的判据。</p></details>`;
 }
 
+let inherited: Level | undefined;
 function startLevel(id: string) {
   const lv = levels.find((l) => l.关卡id === id);
   if (!lv || !lv.可开始) return;
@@ -613,9 +639,13 @@ function startLevel(id: string) {
   stopComparing();
   plan = undefined;
   $("stage").scrollTop = $("right").scrollTop = 0;
-  app.level = lv;
+  // 从上一关三星直接进入时沿用玩家的真实布局。独立选关使用同图三星样板。
+  if (id === "L-09" && app.level?.关卡id === "L-08" && starsOf(app.level,evaluate(rules,app.board).合计) === 3)
+    inherited = { ...lv, 初始局面: { ...lv.初始局面, tiles: app.board.tiles } };
+  else if (app.level?.关卡id !== "L-09" || id !== "L-09") inherited = undefined;
+  app.level = inherited ?? lv;
   app.randomSeed = undefined;
-  app.board = lv.初始局面;
+  app.board = app.level.初始局面;
   app.undo = [];
   app.settled = undefined;
   hintCount = 0; runStarted = Date.now(); runRecorded = false; runMoves = 0; runUndos = 0;
@@ -624,7 +654,7 @@ function startLevel(id: string) {
   $("app-shell").classList.remove("picking");
   $("levellist").replaceChildren();
   app.focusYield = [...lv.目标.keys()][0];
-  app.brush = { kind: "区域", id: PALETTE[0] };
+  app.brush = { kind: "区域", id: availableTools()[0] };
   $("levellist").style.display = "none";
   $("play").style.display = "";
   render();
