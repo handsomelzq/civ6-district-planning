@@ -44,6 +44,12 @@ export const LESSONS: Record<string, { title: string; hints: string[]; review: s
   "L-09": { title: "韩国：对照布局", hints: ["书院不是普通学院。", "检查书院固定收益和邻区负项。", "让书院远离其他区域，再与上一关比较。"], review: "同一地形换文明，最佳布局可能改变。书院固定项仍保留 D10 待核边界。" },
   "L-07": { title: "兼顾两种产出", hints: ["科技和信仰必须分别达标。", "山地位置同时吸引学院和圣地。", "先为两个目标留出位置，再用辅助区域补足；总分高不等于通关。"], review: "多目标不能只追求合计最大；先满足各项底线，再提高星级。" },
 };
+/** 对辅助区域自动跟踪唯一未达标项。玩家手动切换后持续生效，直到换工具。 */
+export function goalFocus(level: Level, boardTotals: ReturnType<typeof evaluate>["合计"], current: string) {
+  const missing = [...level.目标].filter(([y, target]) => cmp(boardTotals.get(y) ?? ZERO, target) < 0);
+  return missing.length === 1 ? missing[0][0] : level.目标.has(current) ? current : [...level.目标.keys()][0];
+}
+
 export function challengeRemaining(level: Level, board: BoardState) {
   return level.约束值 - (districtPositions(board).length - districtPositions(level.初始局面).length);
 }

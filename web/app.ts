@@ -13,14 +13,14 @@ import { heatGrades, toggleSite, sitePanel } from "./sites.ts";
 import { planDistrict } from "../src/planning.ts";
 import { bindMapView } from "./map_view.ts";
 import { compareBoards, compareYields } from "../src/compare.ts";
-import { CHAPTERS, readStars, saveStars, LESSONS, challengeRemaining, challengeStatus, challengeReview, playtestRecord } from "./challenge.ts";
+import { goalFocus, CHAPTERS, readStars, saveStars, LESSONS, challengeRemaining, challengeStatus, challengeReview, playtestRecord } from "./challenge.ts";
 import {
   evaluate, SUPPORTED_POLICY_IDS, SUPPORTED_BELIEF_IDS, type YieldTree,
 } from "../src/evaluate.ts";
 import { type BoardState, cityTerritoryOwner } from "../src/board.ts";
-import { applyEdit, editBlockReason, type EditContext, type EditTool } from "../src/editor.ts";
+import { switchProposal, applyEdit, editBlockReason, type EditContext, type EditTool } from "../src/editor.ts";
 import {
-  missingResearch,
+  missingResearch, validateBoard,
   type LegalityIssue,
 } from "../src/legality.ts";
 import { type Axial, key, parseKey } from "../src/hex.ts";
@@ -195,7 +195,30 @@ function sandboxCurrent(): BoardState {
     : randomSandboxBoard(app.randomSeed);
 }
 
+function switchCiv(id: string) {
+  const { proposed, cleaned, issues } = switchProposal(rules, app.board, id);
+  const commit = (next: BoardState) => {
+    push(); app.board = next; app.selected = app.hovered = undefined;
+    $("placement-alert").hidden = true; render();
+  };
+  if (!issues.length) return commit(proposed);
+  render();
+  const message = issues.map(i => (i.position ? "(" + key(i.position) + ") " : "") + i.message).join("；");
+  showNotice("切换文明有冲突", message + "。取消将保留原文明。");
+  const actions = $("conflict-actions");
+  actions.innerHTML = '<button id="locate-conflict">定位冲突</button> ' +
+    (cleaned ? '<button id="accept-switch">移除冲突区域及其建筑并切换</button> ' : '') +
+    '<button id="cancel-switch">取消</button>';
+  $("cancel-switch").onclick = () => { $("placement-alert").hidden = true; };
+  $("locate-conflict").onclick = () => {
+    $("placement-alert").hidden = true;
+    app.selected = issues[0].position; app.hovered = undefined; render();
+    if (app.selected) $("map").querySelector('[data-xy="' + key(app.selected) + '"]')?.scrollIntoView({block:"nearest",inline:"nearest"});
+  };
+  if (cleaned) $("accept-switch").onclick = () => commit(cleaned);
+}
 function showNotice(title: string, body: string, research = false) {
+  $("conflict-actions").replaceChildren();
   $("placement-alert-title").textContent = title;
   $("placement-alert-body").textContent = body;
   $("notice-unlock").hidden = !research;
@@ -473,7 +496,7 @@ function settleHtml(tree: YieldTree): string {
     ${lesson.hints.slice(0, hintCount).map((h,i) => `<p>提示 ${i+1}：${esc(h)}</p>`).join("")}
     <button id="next-hint" ${hintCount >= lesson.hints.length ? "disabled" : ""}>${hintCount ? "再给一点提示" : "需要提示"}</button></div>` : "";
   if (!app.settled) return `${hints}<div class="lvfoot">
-      ${meetsGoal(app.level!, tree.合计) ? `<span>已达标，可继续冲三星</span><button id="finish-level">按当前成绩结算</button>` : ""}
+      ${meetsGoal(app.level!, tree.合计) ? `<span>${starsOf(app.level!, tree.合计) === 3 ? "已达三星，可重新结算" : "已达标，可继续冲三星"}</span><button id="finish-level">按当前成绩结算</button>` : ""}
       <button id="undo" ${app.undo.length ? "" : "disabled"}>撤销</button>
       <button id="retry">重试</button>
       <button id="tolist">返回关卡表</button>
@@ -695,6 +718,7 @@ function progressionHoverHtml(kind: TreeKind, node?: ProgressionNode): string {
       ? `　｜　解锁：${esc(node.unlocks.join("；"))}` : ""}</small>`;
 }
 
+let replacement: string | undefined;
 function progressionHtml(): string {
   if (app.progressionTab === "政策卡") {
     const active = app.board.已装配政策;
@@ -703,7 +727,7 @@ function progressionHtml(): string {
       const policy = progression.policies.find((p) => p.id === id);
       return `<div class="policy-equipped ${policy ? "filled" : ""}">
         <span>政策槽 ${index + 1}</span><b>${policy ? esc(policy.name) : "空闲"}</b>
-        ${policy ? `<button data-policy-remove="${esc(policy.id)}" aria-label="卸下${esc(policy.name)}">×</button>` : ""}
+        ${policy ? `<button data-policy-remove="${esc(policy.id)}" aria-label="${replacement ? "替换" : "卸下"}${esc(policy.name)}">${replacement ? "替换" : "×"}</button>` : ""}
       </div>`;
     }).join("");
     const cards = progression.policies.filter((p) => SUPPORTED_POLICY_IDS.has(p.id)).map((p) => {
@@ -723,7 +747,7 @@ function progressionHtml(): string {
     }).join("");
     return `<div class="policy-slots">${slots}</div>
       <div class="progression-summary"><b>已装配 ${active.size} / 3</b>
-      <span>卡面规则来自游戏本体；装配后立即计入当前局面。</span></div>
+      <span>${replacement ? "已满，请选要替换的政策以装入「"+esc(progression.policies.find(p=>p.id===replacement)?.name ?? replacement)+"」" : "自由装配，无需解锁前置市政。"}${replacement ? '<button id="cancel-swap">取消替换</button>' : ""}</span></div>
       <div class="policy-grid">${cards}</div>`;
   }
   if (app.progressionTab === "宗教") {
@@ -759,6 +783,7 @@ function renderProgression() {
 
 function openProgression(tab: "政策卡" | "宗教" | TreeKind = app.progressionTab) {
   if (app.mode !== "自由") return;
+  replacement = undefined;
   app.progressionTab = tab;
   $("progression-title").textContent = tab === "政策卡" ? "政策" : tab === "宗教" ? "宗教" : `${tab}树`;
   renderProgression();
@@ -789,12 +814,20 @@ function selectProgressionNode(kind: TreeKind, id: string) {
   wire();
 }
 
-function togglePolicy(id: string) {
+function togglePolicy(id: string, slot = false) {
   if (app.mode !== "自由") return;
   const next = new Set(app.board.已装配政策);
-  if (next.has(id)) next.delete(id);
+  if (slot && replacement && next.has(id)) {
+    const ordered = [...next].map(item => item === id ? replacement! : item);
+    next.clear(); for (const item of ordered) next.add(item);
+  } else if (next.has(id)) next.delete(id);
   else if (next.size < 3) next.add(id);
-  else return;
+  else {
+    replacement = id; renderProgression(); wire();
+    $("progression-content").querySelector<HTMLButtonElement>("[data-policy-remove]")?.focus();
+    return;
+  }
+  replacement = undefined;
   push();
   app.board = { ...app.board, 已装配政策: next };
   render();
@@ -1055,6 +1088,7 @@ function wire() {
         const did = rules.effective(app.brush.id, app.board.文明);
         const main = rules.adjacency.get(did)?.find((r) => r.目标类别 !== "自身");
         if (main && (!app.level || app.level.目标.has(main.产出类型))) app.focusYield = main.产出类型;
+        if (app.level) app.focusYield = goalFocus(app.level, evaluate(rules,app.board).合计, app.focusYield);
       }
       render();
     };
@@ -1063,12 +1097,7 @@ function wire() {
     t.onclick = () => { app.focusYield = t.dataset.yield!; render(); };
   });
   const civ = document.getElementById("civ") as HTMLSelectElement | null;
-  if (civ) civ.onchange = () => {
-    push();
-    const leaders = rules.leadersByCiv.get(civ.value) ?? [];
-    app.board = { ...app.board, 文明: civ.value, 领袖: leaders[0]?.id };
-    render();
-  };
+  if (civ) civ.onchange = () => switchCiv(civ.value);
   const leader = document.getElementById("leader") as HTMLSelectElement | null;
   if (leader) leader.onchange = () => {
     push(); app.board = { ...app.board, 领袖: leader.value }; render();
@@ -1094,7 +1123,10 @@ function wire() {
   };
   const reset = document.getElementById("reset");
   if (reset) reset.onclick = () => {
-    push(); app.board = resetGeneratedBoard(app.board, sandboxCurrent()); render();
+    const next = resetGeneratedBoard(app.board, sandboxCurrent());
+    const conflict = validateBoard(rules, next)[0];
+    if (conflict) return showNotice("重置后布局有冲突", conflict.message);
+    push(); app.board = next; render();
   };
   const retry = document.getElementById("retry");
   if (retry) retry.onclick = () => startLevel(app.level!.关卡id);
@@ -1212,8 +1244,10 @@ function wire() {
     if (card.dataset.policyId) card.onclick = () => togglePolicy(card.dataset.policyId!);
     if (card.dataset.beliefId) card.onclick = () => toggleBelief(card.dataset.beliefId!);
   });
+  const cancelSwap = document.getElementById("cancel-swap");
+  if (cancelSwap) cancelSwap.onclick = () => { replacement = undefined; renderProgression(); wire(); };
   document.querySelectorAll<HTMLElement>("[data-policy-remove]").forEach((button) => {
-    button.onclick = () => togglePolicy(button.dataset.policyRemove!);
+    button.onclick = () => togglePolicy(button.dataset.policyRemove!, true);
   });
   const progressionClose = document.getElementById("progression-close");
   if (progressionClose) progressionClose.onclick = () => { $("progression-modal").hidden = true; };

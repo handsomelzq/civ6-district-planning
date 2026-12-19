@@ -1,5 +1,6 @@
 import { parsePlan, serializePlan, readWorkspace, writeWorkspace, type SavedWorkspace } from "./plan_files.ts";
 import { type MapStateSnapshot } from "./map_generator_ui.ts";
+import { validateBoard } from "../src/legality.ts";
 import { type Rules } from "../src/rules.ts";
 import { type ResearchCatalog } from "../src/board_file.ts";
 
@@ -25,7 +26,11 @@ export class PlanWorkspace {
     } catch (e) { this.blocked = true; this.status = `无法读取本机存档，原数据保留。${(e as Error).message}`; }
   }
   parse(text: string) { return parsePlan(text, this.rules, this.catalog); }
-  encode(state: MapStateSnapshot) { return serializePlan(state, this.build); }
+  encode(state: MapStateSnapshot) {
+    const bad = validateBoard(this.rules, state.board)[0];
+    if (bad) throw new Error(bad.message);
+    return serializePlan(state, this.build);
+  }
   restore(slot: "current" | "A" | "B") {
     const value = this.saved[slot];
     return value ? this.parse(value) : undefined;

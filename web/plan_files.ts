@@ -1,4 +1,5 @@
 import { boardToData, boardFromData, record, type ResearchCatalog } from "../src/board_file.ts";
+import { validateBoard } from "../src/legality.ts";
 import { type Rules } from "../src/rules.ts";
 import { normalizeMapConfig } from "../src/map_config.ts";
 import { analyzeGeneratedMap } from "../src/map_report.ts";
@@ -31,6 +32,10 @@ export function parsePlan(text: string, rules: Rules, catalog: ResearchCatalog):
   };
   const mapConfigDraft = config(s.mapConfigDraft);
   const initial = s.mapInitialBoard ? boardFromData(s.mapInitialBoard, rules, catalog) : board;
+  for (const candidate of new Set([board, initial])) {
+    const bad = validateBoard(rules, candidate)[0];
+    if (bad) throw new Error("存档布局无效 · " + bad.message);
+  }
   if (typeof s.selectedCity !== "string" || (board.城市 && !board.城市.some(c => c.id === s.selectedCity)))
     throw new Error("存档的当前建设城市不存在");
   if (s.randomSeed !== undefined && (!Number.isInteger(s.randomSeed) || s.randomSeed < 0 || s.randomSeed > 0xFFFFFFFF))

@@ -608,6 +608,8 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
 #modebar .lesson b{font-weight:500}
 @media(max-width:1000px){#levellist .level-route{grid-template-columns:1fr 1fr}}
 @media(max-width:560px){#levellist .level-route{grid-template-columns:1fr}#levellist .route-card{min-height:88px;grid-template-columns:40px 1fr auto}#levellist .route-card em{grid-column:auto}}
+#conflict-actions{display:flex;gap:6px;flex-wrap:wrap}
+.policy-equipped button[data-policy-remove]{width:auto;min-width:24px;height:auto;padding:4px}
 </style>
 
 <div id="home-screen">
@@ -732,10 +734,11 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
       <button class="modal-close" id="placement-alert-close" aria-label="关闭">×</button>
     </div>
     <p id="placement-alert-body"></p>
+    <div id="conflict-actions"></div>
     <button id="notice-unlock" hidden>解锁所需研究及前置</button>
     <div id="notice-hint" class="notice-hint" hidden>解锁后请手动选择地块。研究和建造可以分别撤销。</div>
   </div>
 </div>
 
 <!-- 使用单文件入口，保证本地 file:// 与 GitHub Pages 都能正常执行模式按钮。 -->
-<script src="dist/app.bundle.js?v=0.7.0"></script>
+<script src="dist/app.bundle.js?v=0.7.1"></script>

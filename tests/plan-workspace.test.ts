@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { boardToData, boardFromData } from "../src/board_file.ts";
+import { switchProposal } from "../src/editor.ts";
 import { compareBoards } from "../src/compare.ts";
 import { type BoardState } from "../src/board.ts";
 import { type MapStateSnapshot } from "../web/map_generator_ui.ts";
@@ -194,8 +195,13 @@ test("PlanWorkspace 自动保存 current，A/B 快照互相独立，坏读取不
   };
   const ws = new PlanWorkspace(storage, R, catalog, "build-test");
   const a = snapshot(baseBoard());
-  const b = snapshot({ ...baseBoard(), 文明: "CIVILIZATION_KOREA",
-    领袖: "LEADER_SEONDEOK" });
+  const proposal = switchProposal(R, a.board, "CIVILIZATION_KOREA");
+  assert.equal(proposal.issues[0].code, "E03");
+  assert.equal(a.board.tiles.get("-1,0")?.区域,"DISTRICT_CAMPUS");
+  assert.equal(proposal.cleaned!.tiles.get("-1,0")?.建筑, undefined);
+  assert.throws(() => ws.saveSlot("B",snapshot(proposal.proposed)), /书院/);
+  assert.throws(() => ws.parse(serializePlan(snapshot(proposal.proposed),"bad")), /书院/);
+  const b = snapshot(proposal.cleaned!);
   ws.update(a);
   ws.saveSlot("A", a);
   ws.saveSlot("B", b);

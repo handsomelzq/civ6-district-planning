@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { R, board } from "./helpers.ts";
 import { loadLevels } from "../web/levels.ts";
-import { challengeStatus, challengeReview, FEATURED_LEVELS, LESSONS, playtestRecord } from "../web/challenge.ts";
+import { goalFocus, challengeStatus, challengeReview, FEATURED_LEVELS, LESSONS, playtestRecord } from "../web/challenge.ts";
 import { withDistrict } from "../src/board.ts";
 import { parseKey } from "../src/hex.ts";
 import { rat } from "../src/rational.ts";
@@ -13,6 +13,12 @@ const { levels } = loadLevels(R, Object.fromEntries(["levels.csv", "level_tiles.
 const oracle = JSON.parse(readFileSync(new URL("fixtures/levels_oracle.json", import.meta.url), "utf8"));
 const palette = ["DISTRICT_CAMPUS", "DISTRICT_HOLY_SITE", "DISTRICT_GOVERNMENT",
   "DISTRICT_COMMERCIAL_HUB", "DISTRICT_THEATER"];
+
+test("双目标自动跟踪唯一缺口", () => {
+  const level = levels.find(l => l.关卡id === "L-10")!;
+  assert.equal(goalFocus(level, new Map([["科技",rat(4)]]), "科技"), "信仰");
+  assert.equal(goalFocus(level, new Map([["信仰",rat(3)]]), "信仰"), "科技");
+});
 
 test("五个代表关都有三档提示，逐步合法放置可达三星，记录包含最终布局与差距", () => {
   assert.equal(FEATURED_LEVELS.length, 5);

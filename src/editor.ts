@@ -3,6 +3,7 @@ import { cityTerritoryOwner, inWorkRange, moveCityCenter, withoutResource, type 
 import { key, type Axial } from "./hex.ts";
 import { cityCenterPlacementConstraint, editConstraint, resourceClearanceConstraint } from "./placement.ts";
 import { isWaterTile, syncRiverBanks } from "./river.ts";
+import { validateBoard } from "./legality.ts";
 import { type Rules } from "./rules.ts";
 
 export type EditTool =
@@ -13,6 +14,22 @@ export type EditContext = { mode: "自由"; cityId: string } | { mode: "挑战";
 export function hillsTerrainId(terrain: string): string | undefined {
   const land = /^TERRAIN_(GRASS|PLAINS|DESERT|TUNDRA|SNOW)(?:_(HILLS|MOUNTAIN))?$/.exec(terrain);
   return land ? `TERRAIN_${land[1]}_HILLS` : undefined;
+}
+
+/** 在临时盘面处理替换关系。只有用户确认后才提交清理结果。 */
+export function switchProposal(rules: Rules, board: BoardState, civ: string) {
+  const proposed = { ...board, 文明: civ, 领袖: rules.leadersByCiv.get(civ)?.[0]?.id };
+  const issues = validateBoard(rules, proposed);
+  const affected = new Set(issues.flatMap(issue => issue.position ? [key(issue.position)] : []));
+  const tiles = new Map(proposed.tiles);
+  for (const id of affected) {
+    const tile = tiles.get(id);
+    if (!tile?.区域 || tile.区域 === "DISTRICT_CITY_CENTER") continue;
+    const { 区域, 所属城市, 建筑, ...rest } = tile;
+    tiles.set(id, rest);
+  }
+  const cleaned = { ...proposed, tiles };
+  return { proposed, issues, cleaned: validateBoard(rules, cleaned).length ? undefined : cleaned };
 }
 
 /** 地图遮罩和提交共用地块条件。涉及已有区域的连带变化在提交前整盘检查。 */
