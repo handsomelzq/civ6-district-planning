@@ -19,7 +19,17 @@ export const yieldDifference = (a: ReadonlyMap<string, Rat>, b: ReadonlyMap<stri
   new Map([...new Set([...a.keys(), ...b.keys()])].sort().map(y => [y, sub(b.get(y) ?? ZERO, a.get(y) ?? ZERO)]));
 
 export function compareBoards(rules: Rules, a: BoardState, b: BoardState) {
-  const before = evaluate(rules, a), after = evaluate(rules, b);
+  const geography = (board: BoardState) => JSON.stringify({
+    cities: board.城市?.map(c => ({ id: c.id, center: c.中心 })).sort((a,b) => a.id.localeCompare(b.id)),
+    center: board.中心,
+    rivers: board.河道, tiles: [...board.tiles].sort(([a], [b]) => a.localeCompare(b))
+      .map(([id, t]) => [id, t.地形, t.地貌, t.资源, t.湖泊, t.淡水, t.河流边, t.自然奇观]) });
+  return { ...compareYields(a, evaluate(rules, a), b, evaluate(rules, b)),
+    sameGeography: geography(a) === geography(b) };
+}
+
+/** 已求值的局面只对比贡献，悬停时无需重算地形签名或再跑求值器。 */
+export function compareYields(a: BoardState, before: YieldTree, b: BoardState, after: YieldTree) {
   const left = leaves(before), right = leaves(after);
   const changes: ContributionChange[] = [];
   for (const id of new Set([...left.keys(), ...right.keys()])) {
@@ -30,11 +40,5 @@ export function compareBoards(rules: Rules, a: BoardState, b: BoardState) {
     name: b.城市?.find(c => c.id === id)?.名称 ?? a.城市?.find(c => c.id === id)?.名称 ?? id,
     before: before.城市合计.get(id) ?? new Map(), after: after.城市合计.get(id) ?? new Map(),
     delta: yieldDifference(before.城市合计.get(id) ?? new Map(), after.城市合计.get(id) ?? new Map()) }));
-  const geography = (board: BoardState) => JSON.stringify({
-    cities: board.城市?.map(c => ({ id: c.id, center: c.中心 })).sort((a,b) => a.id.localeCompare(b.id)),
-    center: board.中心,
-    rivers: board.河道, tiles: [...board.tiles].sort(([a], [b]) => a.localeCompare(b))
-      .map(([id, t]) => [id, t.地形, t.地貌, t.资源, t.湖泊, t.淡水, t.河流边, t.自然奇观]) });
-  return { before, after, delta: yieldDifference(before.合计, after.合计), cities, changes,
-    sameGeography: geography(a) === geography(b) };
+  return { before, after, delta: yieldDifference(before.合计, after.合计), cities, changes };
 }

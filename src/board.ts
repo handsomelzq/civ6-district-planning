@@ -137,7 +137,7 @@ export function moveCityCenter(b: BoardState, cityId: string, target: Axial): Bo
   tiles.set(targetKey, {
     ...targetTile,
     区域: "DISTRICT_CITY_CENTER",
-    建筑: ["BUILDING_PALACE"],
+    建筑: oldTile.建筑,
     所属城市: cityId,
     地貌: undefined,
     湖泊: false,
@@ -175,30 +175,35 @@ export function cityFor(b: BoardState, p: Axial): City | undefined {
 export function cityTerritoryOwners(b: BoardState): ReadonlyMap<string, string> {
   const out = new Map<string, string>();
   if (!b.城市?.length) return out;
-  const cities = [...b.城市].sort((a, z) => a.id.localeCompare(z.id));
+  const cities = b.城市;
   for (const id of b.tiles.keys()) {
-    const p = parseKey(id);
-    const center = cities.find((city) => key(city.中心) === id);
-    if (center) {
-      out.set(id, center.id);
-      continue;
-    }
-    const candidates = cities
-      .map((city) => ({ city, gap: distance(city.中心, p) }))
-      .filter((item) => item.gap <= 3)
-      .sort((a, z) => a.gap - z.gap || a.city.id.localeCompare(z.city.id));
-    if (!candidates.length) continue;
-    const bestGap = candidates[0].gap;
-    const tied = candidates.filter((item) => item.gap === bestGap);
-    // 同距边界按坐标交错，避免总是用一条笔直的垂直切线。
-    const pick = Math.abs(p.q * 31 + p.r * 17) % tied.length;
-    out.set(id, tied[pick].city.id);
+    const owner = nearestOwner(cities, parseKey(id));
+    if (owner !== undefined) out.set(id, owner);
   }
   return out;
 }
 
+// 单格查询只检查城市中心。批量与单格查询共用同一套等距裁决。
+function nearestOwner(cities: readonly City[], p: Axial): string | undefined {
+  let best = 3;
+  const tied: string[] = [];
+  for (const city of cities) {
+    const gap = distance(city.中心, p);
+    if (gap > best) continue;
+    if (gap < best) {
+      best = gap;
+      tied.length = 0;
+    }
+    tied.push(city.id);
+  }
+  if (tied.length < 2) return tied[0];
+  tied.sort((a, b) => a.localeCompare(b));
+  return tied[best === 0 ? 0 : Math.abs(p.q * 31 + p.r * 17) % tied.length];
+}
+
 export function cityTerritoryOwner(b: BoardState, p: Axial): string | undefined {
-  return cityTerritoryOwners(b).get(key(p));
+  if (!b.城市?.length || !b.tiles.has(key(p))) return undefined;
+  return nearestOwner(b.城市, p);
 }
 
 export const inWorkRange = (b: BoardState, p: Axial, cityId?: string): boolean => {

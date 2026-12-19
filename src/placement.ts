@@ -7,10 +7,10 @@
 import { distance, key, type Axial } from "./hex.ts";
 import {
   MIN_CITY_CENTER_DISTANCE, type BoardState, isFreshWaterSource,
-  tileAt,
+  tileAt, moveCityCenter,
 } from "./board.ts";
 import { type Rules } from "./rules.ts";
-import { validateDistrictTile } from "./legality.ts";
+import { validateDistrictTile, validateBoard } from "./legality.ts";
 
 export function districtPlacementConstraint(
   rules: Rules, board: BoardState, p: Axial, districtId: string,
@@ -20,7 +20,7 @@ export function districtPlacementConstraint(
 
 /** 自由模式中移动城市中心的地块级约束。 */
 export function cityCenterPlacementConstraint(
-  board: BoardState, p: Axial, cityId: string,
+  board: BoardState, p: Axial, cityId: string, rules?: Rules,
 ): string {
   const tile = tileAt(board, p);
   if (!tile) return "不在盘面上";
@@ -29,8 +29,8 @@ export function cityCenterPlacementConstraint(
   if (key(current.中心) === key(p)) return "";
   if (tile.区域) return "目标地块已有区域";
   if (tile.世界奇观 || tile.自然奇观) return "城市中心不能放在奇观上";
-  if (tile.地形 === "TERRAIN_OCEAN" || tile.地形.endsWith("_MOUNTAIN")) {
-    return "城市中心不能放在海洋或山脉上";
+  if (tile.湖泊 || tile.地形 === "TERRAIN_COAST" || tile.地形 === "TERRAIN_OCEAN" || tile.地形.endsWith("_MOUNTAIN")) {
+    return "城市中心不能放在水面或山脉上";
   }
   for (const other of board.城市 ?? []) {
     if (other.id === cityId) continue;
@@ -39,7 +39,19 @@ export function cityCenterPlacementConstraint(
       return `距离${other.名称}不足，城市中心至少相隔 ${MIN_CITY_CENTER_DISTANCE} 格`;
     }
   }
+  if (rules) return editConstraint(rules, board, moveCityCenter(board, cityId, p));
   return "";
+}
+
+/** 编辑不能使已有区域失效。旧存档已有的诊断不阻止无关的修复。 */
+export function editConstraint(rules: Rules, before: BoardState, after: BoardState): string {
+  const errors = validateBoard(rules, after).filter(i => i.severity === "错误");
+  if (!errors.length) return "";
+  const previous = validateBoard(rules, before);
+  const added = errors.find(i => !previous.some(old => old.code === i.code &&
+    old.districtId === i.districtId && old.cityId === i.cityId &&
+    old.position?.q === i.position?.q && old.position?.r === i.position?.r));
+  return added ? `本次编辑会使布局失效 · ${added.message}` : "";
 }
 
 /** 自由模式清除资源的共享规则。只有已经满足科技条件的可收获加成资源可清除。 */

@@ -8,15 +8,48 @@ import { cmp, sub, ZERO, fmt } from "../src/rational.ts";
 import { type Level, meetsGoal, starsOf, scoreOf } from "./levels.ts";
 
 export const FEATURED_LEVELS = ["L-01", "L-05", "L-08", "L-09", "L-07"];
+/** 教学、协同、对照、综合。只改变推荐顺序，九关始终可任选。 */
+export const CHAPTERS = [
+  { title: "读懂相邻", ids: ["L-01", "L-02", "L-03"] },
+  { title: "规划组团", ids: ["L-05", "L-06"] },
+  { title: "同图换文明", ids: ["L-08", "L-09"] },
+  { title: "平衡双目标", ids: ["L-07", "L-10"] },
+];
+const progressKey = "district-planning-stars-v1";
+export function readStars(storage: Pick<Storage, "getItem">) {
+  const result = new Map<string, number>();
+  try {
+    const saved = JSON.parse(storage.getItem(progressKey) ?? "{}");
+    for (const id of CHAPTERS.flatMap(c => c.ids)) {
+      if ([1, 2, 3].includes(saved?.[id])) result.set(id, saved[id]);
+    }
+  } catch { /* 不可读的进度不会阻止选关 */ }
+  return result;
+}
+export function saveStars(storage: Pick<Storage, "setItem">, best: Map<string, number>, id: string, stars: number) {
+  if (stars <= (best.get(id) ?? 0)) return;
+  best.set(id, stars);
+  try { storage.setItem(progressKey, JSON.stringify(Object.fromEntries(best))); }
+  catch { return "本次星级仅保留在当前窗口"; }
+}
+
 export const LESSONS: Record<string, { title: string; hints: string[]; review: string }> = {
-  "L-01": { title: "读地形", hints: ["先找山脉，再比较邻山数量。", "学院的山脉收益可以叠加。", "先悬停候选格，比较学院自身的科技增量。"], review: "地形提供起点收益；放置前先读懂来源，而不只看合计。" },
+  "L-01": { title: "读地形", hints: ["先找山脉，再比较邻山数量。", "学院的山脉收益可以叠加。", "用候选对比找出学院收益更高的一格，再让圣地与它相邻。"], review: "地形提供起点收益；放置前先读懂来源，而不只看合计。" },
+  "L-02": { title: "相邻成群", hints: ["留意能连成一片的空格。","每个邻区都能给学院带来半点科技。","比较同一个位置放圣地和市政广场时，已有学院的变化。"], review: "小额加成能累积。留给邻区的空间会影响学院的最终收益。" },
+  "L-03": { title: "布局枢纽", hints: ["这次试着先考虑市政广场。","市政广场可以同时触发两种相邻规则。","让学院同时接触其他区域和市政广场，观察科技变化。"], review: "市政广场的专属加成和普通邻区加成可以叠加。" },
+  "L-06": { title: "为后手铺路", hints: ["观察哪些格子还有可用邻居。","比较孤立格与连片格能容纳几个区域。","找出能同时贴着三个辅助区域的位置，再安排学院。"], review: "第一步的直接收益有限，后续能围绕学院放下的区域数量才决定上限。" },
+  "L-10": { title: "留白与聚集", hints: ["分别观察科技和信仰的缺口。","看清书院旁新增区域带来的负数。","给书院留出空地，再让其他区域围绕圣地协作。"], review: "同一张地图上，书院和圣地需要不同的邻居密度。两项目标都达成后再争取更高合计。" },
   "L-05": { title: "给后续留位置", hints: ["当前最高收益，不一定带来最后最高收益。", "比较相互靠近的空格与孤立空格。", "把学院与辅助区域作为一组规划，观察已有学院的增量。"], review: "辅助区域的价值可能落在已有学院上。即时收益与最终收益需要分开比较。" },
   "L-08": { title: "德国：协同布局", hints: ["先确认每城区域唯一性。", "学院周围的辅助区域也能贡献科技。", "留住能围绕学院形成一组的位置，不要只挑单格最高值。"], review: "这张图要与韩国关对照；区域之间的正向协同会影响位置选择。" },
   "L-09": { title: "韩国：对照布局", hints: ["书院不是普通学院。", "检查书院固定收益和邻区负项。", "让书院远离其他区域，再与上一关比较。"], review: "同一地形换文明，最佳布局可能改变。书院固定项仍保留 D10 待核边界。" },
   "L-07": { title: "兼顾两种产出", hints: ["科技和信仰必须分别达标。", "山地位置同时吸引学院和圣地。", "先为两个目标留出位置，再用辅助区域补足；总分高不等于通关。"], review: "多目标不能只追求合计最大；先满足各项底线，再提高星级。" },
 };
+export function challengeRemaining(level: Level, board: BoardState) {
+  return level.约束值 - (districtPositions(board).length - districtPositions(level.初始局面).length);
+}
+
 export function challengeStatus(rules: Rules, level: Level, board: BoardState, palette: readonly string[]) {
-  const remaining = level.约束值 - (districtPositions(board).length - districtPositions(level.初始局面).length);
+  const remaining = challengeRemaining(level, board);
   const totals = evaluate(rules, board).合计;
   const passed = meetsGoal(level, totals), stars = starsOf(level, totals);
   const canPlace = remaining > 0 && [...board.tiles.keys()].some(k => palette.some(d =>

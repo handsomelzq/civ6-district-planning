@@ -1,7 +1,6 @@
 /** 应用层：状态、交互、两个模式的接线。
  *
- * 架构约束（GDD §7）：**模式层不得实现任何产出规则**。这里唯一碰数值的地方是
- * 「两次求值结果相减」得到悬停预览，而那两次都是 `evaluate()` 算的。
+ * 地图控件只传递操作意图。区域候选由 planning 生成，地块编辑由 editor 校验。
  */
 import { Rules } from "../src/rules.ts";
 import { TABLE_TEXTS } from "./tables.gen.js";      // 构建期生成，见 Tools/build_web.mjs
@@ -10,25 +9,21 @@ import { BUILD_INFO } from "./build.gen.js";
 import { PlanWorkspace } from "./workspace.ts";
 import { MAX_PLAN_LENGTH } from "./plan_files.ts";
 import { parseCsv } from "../src/csv.ts";
-import { compareBoards } from "../src/compare.ts";
-import { FEATURED_LEVELS, LESSONS, challengeStatus, challengeReview, playtestRecord } from "./challenge.ts";
+import { heatGrades, toggleSite, sitePanel } from "./sites.ts";
+import { planDistrict } from "../src/planning.ts";
+import { bindMapView } from "./map_view.ts";
+import { compareBoards, compareYields } from "../src/compare.ts";
+import { CHAPTERS, readStars, saveStars, LESSONS, challengeRemaining, challengeStatus, challengeReview, playtestRecord } from "./challenge.ts";
 import {
-  evaluate, total, SUPPORTED_POLICY_IDS, SUPPORTED_BELIEF_IDS, type YieldTree,
+  evaluate, SUPPORTED_POLICY_IDS, SUPPORTED_BELIEF_IDS, type YieldTree,
 } from "../src/evaluate.ts";
+import { type BoardState, cityTerritoryOwner } from "../src/board.ts";
+import { applyEdit, editBlockReason, type EditContext, type EditTool } from "../src/editor.ts";
 import {
-  type BoardState, type Tile, withDistrict, districtPositions, inWorkRange,
-  cityTerritoryOwner,
-  moveCityCenter, withoutResource,
-} from "../src/board.ts";
-import {
-  cityCenterPlacementConstraint, resourceClearanceConstraint,
-} from "../src/placement.ts";
-import { syncRiverBanks } from "../src/river.ts";
-import {
-  validateDistrictPlacement,
+  missingResearch,
   type LegalityIssue,
 } from "../src/legality.ts";
-import { type Axial, key, parseKey, distance } from "../src/hex.ts";
+import { type Axial, key, parseKey } from "../src/hex.ts";
 import { fmt, cmp, sub, ZERO, isZero, type Rat } from "../src/rational.ts";
 import {
   renderMap, renderTotals, renderBreakdown, yieldColor,
@@ -38,11 +33,11 @@ import {
 } from "./levels.ts";
 import { PRESETS, randomSandboxBoard, sandboxBoard, type PresetId } from "./presets.ts";
 import {
-  brushInfo, hillsTerrainId, formatLegalityIssue, formatResearchAlert, type InfoBrush,
+  brushInfo, formatLegalityIssue, formatResearchAlert, type InfoBrush,
 } from "./brush_info.ts";
 import { localIconSrc } from "./local_icons.ts";
 import {
-  eraName, loadProgression, prerequisiteClosure, progressionGraphLayout,
+  eraName, loadProgression, unlockResearch, progressionGraphLayout,
   type ProgressionData, type ProgressionNode, type TreeKind,
 } from "./progression.ts";
 import {
@@ -92,15 +87,7 @@ const FEATURE_EDIT: [string, string][] = [
 ];
 
 // ── 状态 ──────────────────────────────────────────────────────────────
-type Brush =
-  | { kind: "区域"; id: string }
-  | { kind: "移除" }
-  | { kind: "地形"; id: string }
-  | { kind: "地貌"; id: string }
-  | { kind: "丘陵" }
-  | { kind: "世界奇观"; id: string }
-  | { kind: "清除资源" }
-  | { kind: "城市中心" };
+type Brush = { kind: "区域"; id: string } | EditTool;
 
 type App = {
   mode: "自由" | "挑战";
@@ -112,15 +99,12 @@ type App = {
   hoverBrush?: Brush;
   focusYield: string;
   level?: Level;
-  /** 挑战模式：关卡初始局面（重试用）。 */
-  levelStart?: BoardState;
   settled?: "达成" | "失败";
   preset: PresetId;
   randomSeed?: number;
   selectedCity: string;
   showDebug: boolean;
   progressionTab: "政策卡" | "宗教" | TreeKind;
-  placementAlert?: { title: string; body: string };
   mapConfigDraft: MapGeneratorConfig;
   mapReport?: MapGenerationReport;
   mapGenerationError?: string;
@@ -152,13 +136,18 @@ else {
 }
 let freeState = restoredPlan ?? captureMapState(app);
 let freeUndo: MapStateSnapshot[] = [];
-let guideOpen = true;
+let guideOpen = false;
 let hintCount = 0;
 let runStarted = 0;
 let runRecorded = false;
 let runMoves = 0;
 let runUndos = 0;
 const playRecords: object[] = [];
+const starStorage = { getItem: (key: string) => localStorage.getItem(key),
+  setItem: (key: string, value: string) => localStorage.setItem(key, value) };
+const bestStars = readStars(starStorage);
+let starWarning: string | undefined;
+const route = CHAPTERS.flatMap(group => group.ids);
 function recordRun(result: string) {
   if (!app.level || runRecorded) return;
   runRecorded = true;
@@ -170,20 +159,33 @@ function recordRun(result: string) {
 }
 
 // ── 交互：放置 / 编辑 / 撤销 ──────────────────────────────────────────
-/** 不可放置的原因。空字符串表示可放。规则来自求值器侧的约束，不在这里另立。 */
-function placementIssues(
-  b: BoardState, p: Axial, districtId: string,
-): LegalityIssue[] {
-  return validateDistrictPlacement(rules, b, p, districtId, {
-    mode: app.mode,
-    selectedCityId: app.mode === "自由" ? app.selectedCity : undefined,
-    challengeBudgetRemaining: app.mode === "挑战" ? remainingBudget() : undefined,
-  });
+type Plan = ReturnType<typeof planDistrict>;
+let plan: Plan | undefined;
+let heatOn = true;
+let comparing = false;
+let candidates: readonly string[] = [];
+function stopComparing() {
+  comparing = false;
+  candidates = [];
+}
+let lastPlacement: { board: BoardState; id: string; change: ReturnType<typeof compareYields> } | undefined;
+
+function refreshPlan() {
+  if (app.brush.kind !== "区域" || app.settled) { plan = undefined; return; }
+  const selectedCityId = app.mode === "自由" ? app.selectedCity : undefined;
+  const challengeBudgetRemaining = app.mode === "挑战" ? remainingBudget() : undefined;
+  if (plan && plan.board === app.board && plan.district === app.brush.id &&
+      plan.context.mode === app.mode && plan.context.selectedCityId === selectedCityId &&
+      plan.context.challengeBudgetRemaining === challengeBudgetRemaining) return;
+  plan = planDistrict(rules, app.board, app.brush.id, { mode: app.mode, selectedCityId, challengeBudgetRemaining });
 }
 
-function blockReason(b: BoardState, p: Axial, districtId: string): string {
-  const first = placementIssues(b, p, districtId)[0];
-  return first ? formatLegalityIssue(first) : "";
+function requiredResearch() {
+  if (!plan || app.mode !== "自由") return;
+  const district = rules.districts.get(rules.effective(plan.district, app.board.文明));
+  if (!district) return;
+  const missing = missingResearch(district, app.board);
+  if (missing.techs.length || missing.civics.length) return missing;
 }
 
 function sandboxCurrent(): BoardState {
@@ -193,135 +195,79 @@ function sandboxCurrent(): BoardState {
     : randomSandboxBoard(app.randomSeed);
 }
 
-function showPlacementAlert(issues: readonly LegalityIssue[]): void {
-  if (!issues.length) return;
-  app.placementAlert = {
-    title: "无法建造区域",
-    body: [...new Set(issues.map(formatLegalityIssue))].join("；"),
-  };
-  const modal = document.getElementById("placement-alert");
-  if (!modal) return;
-  const title = document.getElementById("placement-alert-title");
-  const body = document.getElementById("placement-alert-body");
-  if (title) title.textContent = app.placementAlert.title;
-  if (body) body.textContent = app.placementAlert.body;
-  modal.hidden = false;
+function showNotice(title: string, body: string, research = false) {
+  $("placement-alert-title").textContent = title;
+  $("placement-alert-body").textContent = body;
+  $("notice-unlock").hidden = !research;
+  $("notice-hint").hidden = !research;
+  $("placement-alert").hidden = false;
+  $(research ? "notice-unlock" : "placement-alert-close").focus();
+}
+
+function issueText(issue: LegalityIssue): string {
+  if (app.showDebug) return formatLegalityIssue(issue);
+  if (issue.code === "E17c" && issue.districtId) {
+    const city = app.board.城市?.find(c => c.id === issue.cityId)?.名称 ?? "本城";
+    return `${city}的${rules.name(issue.districtId)}已达每城上限${app.mode === "自由" ? "，可切换建设城市" : ""}。`;
+  }
+  return issue.message;
+}
+function showPlacementAlert(issues: readonly LegalityIssue[]) {
+  const reasons = app.showDebug ? issues.map(issueText) :
+    [...formatResearchAlert(issues), ...issues.filter(i => i.layer !== "研究").map(issueText)];
+  showNotice("无法建造区域", [...new Set(reasons)].join("；"), !!requiredResearch());
+}
+
+function editContext(): EditContext {
+  return app.mode === "挑战" ? { mode: "挑战", start: app.level!.初始局面 }
+    : { mode: "自由", cityId: app.selectedCity };
 }
 
 function blockedMap(): Map<string, string> {
   const m = new Map<string, string>();
-  if (app.brush.kind === "清除资源") {
-    for (const k of app.board.tiles.keys()) {
-      const reason = resourceClearanceConstraint(rules, app.board, parseKey(k));
-      if (reason) m.set(k, reason);
+  if (app.settled) return m;
+  if (app.brush.kind === "区域") {
+    if (plan) for (const [id, issues] of plan.blocked) m.set(id, issueText(issues[0]));
+  } else {
+    const context = editContext();
+    for (const id of app.board.tiles.keys()) {
+      const reason = editBlockReason(rules, app.board, parseKey(id), app.brush, context);
+      if (reason) m.set(id, reason);
     }
-    return m;
-  }
-  if (app.brush.kind === "丘陵") {
-    for (const [k, tile] of app.board.tiles) {
-      if (tile.湖泊 || !hillsTerrainId(tile.地形)) {
-        m.set(k, "丘陵只能设置在陆地上，不能用于海岸、湖泊或海洋");
-      }
-    }
-    return m;
-  }
-  if (app.brush.kind === "城市中心") {
-    for (const k of app.board.tiles.keys()) {
-      const reason = cityCenterPlacementConstraint(app.board, parseKey(k), app.selectedCity);
-      if (reason) m.set(k, reason);
-    }
-    return m;
-  }
-  if (app.brush.kind !== "区域") return m;
-  for (const k of app.board.tiles.keys()) {
-    const p = parseKey(k);
-    const why = blockReason(app.board, p, app.brush.id);
-    if (why) m.set(key(p), why);
   }
   return m;
 }
 
-const remainingBudget = (): number => {
-  if (!app.level || !app.levelStart) return Infinity;
-  const used = districtPositions(app.board).length -
-    districtPositions(app.levelStart).length;
-  return app.level.约束值 - used;
-};
+const remainingBudget = () => app.level ? challengeRemaining(app.level, app.board) : Infinity;
 
 function push() { app.undo.push(captureMapState(app)); if (app.undo.length > 200) app.undo.shift(); }
 
-function onClick(p: Axial) {
+function onClick(p: Axial, confirmSite = false) {
   if (app.settled) return;
-  app.selected = p;
   const k = key(p);
-  const t = app.board.tiles.get(k);
-  if (!t) return;
+  if (!app.board.tiles.has(k)) return;
   const b = app.brush;
   if (b.kind === "区域") {
-    const issues = placementIssues(app.board, p, b.id);
-    if (issues.length) { showPlacementAlert(issues); render(); return; }
-    push();
-    app.board = withDistrict(app.board, p, b.id, rules.removedByDistrict,
-      app.mode === "自由" ? app.selectedCity : undefined);
-  } else if (b.kind === "城市中心") {
-    if (app.mode !== "自由") { render(); return; }
-    const reason = cityCenterPlacementConstraint(app.board, p, app.selectedCity);
-    if (reason) {
-      const modal = document.getElementById("placement-alert");
-      const title = document.getElementById("placement-alert-title");
-      const body = document.getElementById("placement-alert-body");
-      if (title) title.textContent = "无法移动城市中心";
-      if (body) body.textContent = reason;
-      if (modal) modal.hidden = false;
+    const issues = plan?.blocked.get(k);
+    if (issues) { showPlacementAlert(issues); return; }
+    if (plan && comparing && !confirmSite) {
+      candidates = toggleSite(plan, candidates, k);
       render();
       return;
     }
+    const option = plan?.options.get(k);
+    if (!plan || !option) return;
     push();
-    app.board = moveCityCenter(app.board, app.selectedCity, p);
-  } else if (b.kind === "清除资源") {
-    if (app.mode !== "自由") { render(); return; }
-    const reason = resourceClearanceConstraint(rules, app.board, p);
-    if (reason) {
-      const modal = document.getElementById("placement-alert");
-      const title = document.getElementById("placement-alert-title");
-      const body = document.getElementById("placement-alert-body");
-      if (title) title.textContent = "无法清除资源";
-      if (body) body.textContent = reason;
-      if (modal) modal.hidden = false;
-      render();
-      return;
-    }
+    lastPlacement = { board: option.board, id: k, change: plan.explain(k)! };
+    app.board = option.board;
+  } else {
+    const next = applyEdit(rules, app.board, p, b, editContext());
+    if (typeof next === "string") return showNotice("无法编辑地块", next);
+    if (next === app.board) return;
     push();
-    app.board = withoutResource(app.board, p);
-  } else if (b.kind === "移除") {
-    // 挑战模式里不许拆关卡自带的区域 —— 那是残局的一部分
-    const start = app.levelStart?.tiles.get(k);
-    if (app.mode === "挑战" && start?.区域) { render(); return; }
-    if (!t.区域) { render(); return; }
-    push();
-    const tiles = new Map(app.board.tiles);
-    const { 区域, 建筑, ...rest } = t;
-    tiles.set(k, rest as Tile);
-    app.board = { ...app.board, tiles };
-  } else if (app.mode === "自由") {
-    if (b.kind === "世界奇观" && b.id && (t.区域 || t.世界奇观 ||
-        !rules.buildableTerrain.has(t.地形) || !inWorkRange(app.board, p, app.selectedCity))) {
-      render(); return;
-    }
-    if (b.kind === "世界奇观" && !b.id && !t.世界奇观) { render(); return; }
-    const hillTerrain = b.kind === "丘陵" ? hillsTerrainId(t.地形) : undefined;
-    if (b.kind === "丘陵" && (t.湖泊 || !hillTerrain || hillTerrain === t.地形)) {
-      render(); return;
-    }
-    push();
-    const tiles = new Map(app.board.tiles);
-    if (b.kind === "地形") tiles.set(k, { ...t, 地形: b.id });
-    else if (b.kind === "丘陵") tiles.set(k, { ...t, 地形: hillTerrain! });
-    else if (b.kind === "地貌") tiles.set(k, { ...t, 地貌: b.id || undefined });
-    else if (b.kind === "世界奇观") tiles.set(k, { ...t, 世界奇观: b.id || undefined });
-    app.board = { ...app.board, tiles };
-    if (b.kind === "地形" || b.kind === "丘陵") app.board = syncRiverBanks(app.board);
+    app.board = next;
   }
+  app.selected = p;
   if (app.mode === "挑战") runMoves++;
   checkSettlement();
   render();
@@ -333,29 +279,56 @@ function checkSettlement() {
   if (status.terminal) app.settled = status.passed ? "达成" : "失败";
 }
 
-// ── 预览：两次求值之差 ────────────────────────────────────────────────
-function previewMap(tree: YieldTree): Map<string, Rat> {
-  const out = new Map<string, Rat>();
-  if (app.brush.kind !== "区域" || app.settled) return out;
-  const before = total(tree, app.focusYield);
-  for (const k of app.board.tiles.keys()) {
-    const p = parseKey(k);
-    if (blockReason(app.board, p, app.brush.id)) continue;
-    const after = total(
-      evaluate(rules, withDistrict(app.board, p, app.brush.id, rules.removedByDistrict,
-        app.mode === "自由" ? app.selectedCity : undefined)),
-      app.focusYield);
-    out.set(k, sub(after, before));
-  }
-  return out;
-}
-
 // ── 渲染 ──────────────────────────────────────────────────────────────
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 const esc = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
+const mapView = bindMapView($("map"), onClick, p => {
+  app.hovered = p;
+  $("tileinfo").innerHTML = tileInfo();
+  $("impact").innerHTML = impactHtml();
+  $("impact").scrollTop = 0;
+});
+
+function renderTools(preview?: ReadonlyMap<string, Rat>) {
+  const missing = requiredResearch();
+  const label = brushInfo(app.brush, rules, app.board.文明, TABLE_TEXTS).title;
+  let info = app.settled ? "本局结束" : esc(label);
+  if (missing) {
+    const names = [...missing.techs, ...missing.civics].map(progressionName).join("、");
+    info += `<button id="unlock-required" title="同时解锁所需前置，可撤销">解锁${esc(names)}及前置</button>`;
+  } else if (preview) {
+    let best: Rat | undefined;
+    for (const value of preview.values()) if (!best || cmp(value, best) > 0) best = value;
+    info += best ? `<span>可建 ${preview.size} 格</span><b style="color:${yieldColor(app.focusYield)}">${esc(app.focusYield)}最高 ${signed(best)}</b>`
+      : "<span>当前无可建地块</span>";
+  }
+  $("placement-summary").innerHTML = info;
+  $("site-tools").hidden = !preview?.size;
+  $("heat-toggle").setAttribute("aria-pressed", String(heatOn));
+  $("compare-sites").setAttribute("aria-pressed", String(comparing));
+  $("compare-sites").textContent = comparing ? "退出对比" : "候选对比";
+  $("heat-key").hidden = !heatOn;
+  $("sites").hidden = !comparing;
+  $("sites").innerHTML = comparing && plan
+    ? sitePanel(plan, candidates, app.focusYield, [...(app.level?.目标.keys() ?? [])], changesHtml) : "";
+  $("guide-toggle").setAttribute("aria-expanded", String(guideOpen));
+  $("guide-toggle").textContent = guideOpen ? "收起" : "引导";
+  $("quick-guide").hidden = !guideOpen;
+  $("quick-guide").textContent = app.mode === "自由"
+    ? "① 选城市和区域　② 点总产出切换热力图　③ 用候选对比标两格　④ 选 A 或 B 建造"
+    : "① 查看目标　② 选区域　③ 比较落位收益　④ 尝试在配额内达成三星";
+  const button = document.getElementById("unlock-required");
+  if (button) button.onclick = unlockRequired;
+}
+
 function render() {
+  if (app.mode === "挑战" && !app.level) return;
+  if (lastPlacement?.board !== app.board) lastPlacement = undefined;
+  const previousPlan = plan;
+  refreshPlan();
+  if (!plan || plan !== previousPlan) stopComparing();
   if (app.mode === "自由" && app.mapReport && app.mapReportBoard !== app.board) {
     app.mapReport = refreshMapReport(rules, app.board, app.mapReport);
     app.mapReportBoard = app.board;
@@ -365,11 +338,13 @@ function render() {
     reportSummary.hidden = app.mode !== "自由" || !app.mapReport;
     reportSummary.innerHTML = app.mapReport ? renderMapReportSummary(app.mapReport) : "";
   }
-  const tree = evaluate(rules, app.board);
-  $("map").classList.toggle("multi", app.mode === "自由" && (app.board.城市?.length ?? 0) > 1);
+  const tree = plan?.before ?? evaluate(rules, app.board);
+  const preview = plan?.deltas(app.focusYield);
+  $("map").classList.toggle("all-blocked", !!plan && !plan.options.size);
   $("map").innerHTML = renderMap(rules, app.board, {
     selected: app.selected, hovered: app.hovered,
-    preview: previewMap(tree), 预览产出: app.focusYield,
+    preview, 预览产出: app.focusYield,
+    grades: heatOn && preview ? heatGrades(preview) : undefined, sites: candidates,
     blocked: blockedMap(), selectedCity: app.mode === "自由" ? app.selectedCity : undefined,
   });
   $("totals").innerHTML = renderTotals(tree, app.focusYield);
@@ -377,10 +352,17 @@ function render() {
   $("breakdown").innerHTML = renderBreakdown(tree, undefined, app.showDebug);
   $("tileinfo").innerHTML = tileInfo();
   $("impact").innerHTML = impactHtml();
-  $("quick-guide").innerHTML = `<button id="guide-toggle" aria-expanded="${guideOpen}">${guideOpen ? "收起引导" : "操作引导"}</button>${guideOpen
-    ? `<p>① 观察地形与城市边界　② 选区域、悬停比较收益　③ 放置后查看收益来源　④ 撤销调整，在「方案」中比较 A/B</p>` : ""}`;
+  renderTools(preview);
+  if (app.settled && app.level) {
+    const id = app.level.关卡id;
+    starWarning = saveStars(starStorage, bestStars, id, starsOf(app.level, tree.合计)) ?? starWarning;
+  }
   $("modebar").innerHTML = modeBar(tree);
+  const scroll = $("palette").querySelector(".palette-items")?.scrollTop ?? 0;
+  const scrollX = $("palette").querySelector(".palette-items")?.scrollLeft ?? 0;
   $("palette").innerHTML = paletteHtml();
+  $("palette").querySelector(".palette-items")!.scrollLeft = scrollX;
+  $("palette").querySelector(".palette-items")!.scrollTop = scroll;
   showBrushInfo(app.hoverBrush ?? app.brush);
   $("diag").innerHTML = tree.诊断.length === 0 ? "" :
     tree.诊断.map((d) => `<div class="warn">⚠ ${esc(d.说明)}</div>`).join("");
@@ -398,6 +380,7 @@ function render() {
 
 function showBrushInfo(brush: InfoBrush) {
   const info = brushInfo(brush, rules, app.board.文明, TABLE_TEXTS);
+  if (!$("brushinfo")) return;
   $("brushinfo").innerHTML = `<b>${esc(info.title)}</b>${info.lines.map((line) =>
     `<div>${esc(line)}</div>`).join("")}`;
 }
@@ -438,10 +421,10 @@ function modeBar(tree: YieldTree): string {
     const leaderOpts = leaders.map((l) =>
       `<option value="${esc(l.id)}" ${app.board.领袖 === l.id ? "selected" : ""}>${esc(l.名称)}</option>`).join("");
     const cityOpts = (app.board.城市 ?? []).map((c) =>
-      `<option value="${c.id}" ${app.selectedCity === c.id ? "selected" : ""}>${esc(c.名称)}</option>`).join("");
+      `<option value="${esc(c.id)}" ${app.selectedCity === c.id ? "selected" : ""}>${esc(c.名称)}</option>`).join("");
     const civAbility = rules.civAbility.get(app.board.文明 ?? "") ?? "";
     return `${app.randomSeed === undefined ? "" : `<span class="civ-ability">种子 ${app.randomSeed}</span>`}
-      <label>当前建设城市 <select id="city">${cityOpts}</select></label>
+      <label>城市 <select id="city">${cityOpts}</select></label>
       <label>文明 <select id="civ">${opts}</select></label>
       <label>领袖 <select id="leader">${leaderOpts}</select></label>
       <button id="undo" ${app.undo.length ? "" : "disabled"}>撤销（${app.undo.length}）</button>
@@ -460,13 +443,18 @@ function modeBar(tree: YieldTree): string {
       <span class="gnum ${ok ? "ok" : ""}">${fmt(cur)} / ${fmt(need)}</span></div>`;
   }).join("");
   const left = remainingBudget();
+  const score = scoreOf(lv, got);
+  const passed = meetsGoal(lv, got);
+  const stars = starsOf(lv, got);
+  const tier = stars === 3 ? "已达三星" : passed ? "下一星 " + fmt(stars === 1 ? lv.二星阈值 : lv.三星阈值)
+    : "三星 " + fmt(lv.三星阈值);
   return `<div class="lvhead">
       <b>${esc(lv.关卡id)}「${esc(lv.名称)}」</b>
       <span class="chip">${esc(lv.关卡类别)}关</span>
-      ${lv.母题 !== "无" ? `<span class="chip">母题 ${esc(lv.母题)}</span>` : ""}
+      <span class="chip">目标合计 ${fmt(score)} · ${tier}</span>
       <span class="chip">${esc(rules.name(lv.文明))}</span>
       <span class="chip">剩余配额 <b>${left}</b> / ${lv.约束值}</span>
-    </div>${bars}<div class="tool-group">设置 ${removalButton({ kind: "移除" }, "移除区域")}</div>${settleHtml(tree)}`;
+    </div>${bars}${app.settled ? "" : removalButton({ kind: "移除" }, "移除区域")}${settleHtml(tree)}`;
 }
 
 function cityTotals(tree: YieldTree): string {
@@ -474,8 +462,8 @@ function cityTotals(tree: YieldTree): string {
     const ys = tree.城市合计.get(c.id) ?? new Map();
     const values = [...ys].filter(([, n]) => !isZero(n))
       .map(([y, n]) => `${esc(y)} ${fmt(n)}`).join(" · ") || "暂无区域产出";
-    return `<div class="citysum ${app.selectedCity === c.id ? "active" : ""}" data-city="${c.id}">
-      <b>${esc(c.名称)}</b><span>${values}</span></div>`;
+    return `<button class="citysum ${app.selectedCity === c.id ? "active" : ""}" data-city="${esc(c.id)}">
+      <b>${esc(c.名称)}</b><span>${values}</span></button>`;
   }).join("");
 }
 
@@ -493,6 +481,7 @@ function settleHtml(tree: YieldTree): string {
   const lv = app.level!;
   const stars = starsOf(lv, tree.合计);
   const s = scoreOf(lv, tree.合计);
+  const next = route[route.indexOf(lv.关卡id)+1];
   const review = challengeReview(rules, lv, app.board);
   const comparison = compareBoards(rules, lv.初始局面, app.board);
   const reason = challengeStatus(rules, lv, app.board, PALETTE).reason;
@@ -504,12 +493,17 @@ function settleHtml(tree: YieldTree): string {
       <tr><td>你的产出合计</td><td><b>${fmt(s)}</b></td></tr>
       <tr><td>二星 / 三星</td><td>${fmt(lv.二星阈值)} / ${fmt(lv.三星阈值)}</td></tr>
     </table>
-    <p>${esc(reason)} · 距三星合计差 ${fmt(review.gap)}${review.goals.some(g => !g.passed) ? "（仍需逐项达标）" : ""}</p>
+    <p>${esc(reason)} · ${review.goals.some(g => !g.passed)
+      ? review.goals.filter(g => !g.passed).map(g => esc(g.yieldType) + "还差 " + fmt(sub(g.target, g.actual))).join(" · ")
+      : "距三星合计差 " + fmt(review.gap)}</p>
+    ${starWarning ? `<small>${starWarning}</small>` : ""}
     <p>${esc(lesson?.review ?? "比较各个区域的贡献，尝试用不同的放置顺序改进。")}</p>
     <p>${[...lv.目标].map(([y,v]) => `${esc(y)}：${fmt(tree.合计.get(y) ?? ZERO)} / ${fmt(v)}`).join(" · ")}</p>
     <details><summary>关键落位带来的贡献变化</summary>${changesHtml(comparison)}</details>
     <details><summary>查看本次布局的收益来源</summary>${renderBreakdown(tree, undefined, false)}</details>
-    <div class="lvfoot"><button id="continue-level">继续调整（不重复记录本次成绩）</button><button id="retry">重试</button>
+    <div class="lvfoot">
+      ${stars && next ? `<button id="next-level" data-next="${next}">下一关 · ${esc(LESSONS[next].title)} →</button>` : ""}
+      <button id="continue-level">继续调整</button><button id="retry">重试</button>
       <button id="export-playtest">导出试玩记录</button>
       <button id="tolist">返回关卡表</button></div></div>`;
 }
@@ -523,7 +517,7 @@ function paletteHtml(): string {
       b.kind === "清除资源" ? "RESOURCE_STONE" :
       b.kind === "移除" ? "" : b.id;
     const icon = localIconSrc(id);
-    return `<button class="pb ${on ? "on" : ""}" data-brush='${JSON.stringify(b)}'>
+    return `<button aria-pressed="${on}" class="pb ${on ? "on" : ""}" data-brush='${JSON.stringify(b)}'>
       ${icon ? `<img class="pb-icon" src="${icon}" alt="" onerror="this.hidden=true">` : ""}
       <span>${esc(label)}${sub ? `<i>${esc(sub)}</i>` : ""}</span></button>`;
   };
@@ -564,12 +558,24 @@ function levelListHtml(): string {
   const warn = problems.length === 0 ? "" :
     `<div class="warn">加载校验发现 ${problems.length} 个问题：<br>${
       problems.map(esc).join("<br>")}</div>`;
-  const featured = FEATURED_LEVELS.map((id,i) => {
-    const lv = levels.find(l => l.关卡id === id);
-    return lv ? `<button class="play route-card" data-lv="${id}" ${lv.可开始 ? "" : "disabled"}>
-      <small>0${i+1} / ${id}</small><b>${esc(LESSONS[id].title)}</b><span>${esc(goalText(lv))}</span></button>` : "";
+  const chapters = CHAPTERS.map((chapter,i) => {
+    const cards = chapter.ids.map(id => {
+      const lv = levels.find(l => l.关卡id === id);
+      if (!lv) return "";
+      const icon = lv.文明 === "CIVILIZATION_KOREA" ? "DISTRICT_SEOWON" :
+        lv.目标.size > 1 ? "DISTRICT_HOLY_SITE" : i === 1 ? "DISTRICT_GOVERNMENT" : "DISTRICT_CAMPUS";
+      const stars = bestStars.get(id) ?? 0;
+      return `<button class="play route-card" data-lv="${id}" ${lv.可开始 ? "" : "disabled"}>
+        <img src="${localIconSrc(icon)}" alt="">
+        <div><small>${id} · ${lv.约束值} 次放置</small><b>${esc(LESSONS[id].title)}</b><span>${esc(goalText(lv))}</span></div>
+        <em aria-label="最佳 ${stars} 星">${"★".repeat(stars)}<i>${"☆".repeat(3-stars)}</i></em>
+      </button>`;
+    }).join("");
+    return `<div class="chapter"><h3>0${i+1}　${chapter.title}</h3>${cards}</div>`;
   }).join("");
-  return `${warn}<h2>从读图到多目标规划</h2><p>推荐按顺序体验这五关；第三、四关对照文明差异。</p><div class="level-route">${featured}</div>
+  return `${warn}<div class="journey"><div><small>CHALLENGES　/　09</small><h2>规划挑战</h2></div>
+    <span>已通过 ${bestStars.size} / ${levels.length}　 ★ ${[...bestStars.values()].reduce((a,b) => a+b,0)} / ${levels.length*3}</span></div>
+    <div class="level-route">${chapters}</div>
     <button id="export-playtest">导出本次窗口试玩记录</button><details><summary>全部关卡与设计指标</summary><table class="lvlist"><thead><tr>
     <th>关卡</th><th>名称</th><th>类别</th><th>母题</th><th>文明</th>
     <th>目标</th><th>约束</th><th>基线</th><th></th></tr></thead><tbody>${rows}</tbody></table>
@@ -581,14 +587,19 @@ function startLevel(id: string) {
   const lv = levels.find((l) => l.关卡id === id);
   if (!lv || !lv.可开始) return;
   recordRun("重试或切换关卡");
+  stopComparing();
+  plan = undefined;
+  $("stage").scrollTop = $("right").scrollTop = 0;
   app.level = lv;
   app.randomSeed = undefined;
-  app.levelStart = lv.初始局面;
   app.board = lv.初始局面;
   app.undo = [];
   app.settled = undefined;
   hintCount = 0; runStarted = Date.now(); runRecorded = false; runMoves = 0; runUndos = 0;
-  app.selected = undefined;
+  app.selected = app.hovered = undefined;
+  mapView.reset();
+  $("app-shell").classList.remove("picking");
+  $("levellist").replaceChildren();
   app.focusYield = [...lv.目标.keys()][0];
   app.brush = { kind: "区域", id: PALETTE[0] };
   $("levellist").style.display = "none";
@@ -598,7 +609,7 @@ function startLevel(id: string) {
 
 function settingsHtml(): string {
   return `<div class="settings-grid">
-    <section class="settings-card">
+    <section class="settings-card" ${app.mode === "自由" && !$("app-shell").hidden ? "" : "hidden"}>
       <span class="settings-kicker">工具</span>
       <h3>编辑工具</h3>
       <p>编辑工具只影响当前沙盒布局。</p>
@@ -755,29 +766,36 @@ function openProgression(tab: "政策卡" | "宗教" | TreeKind = app.progressio
   wire();
 }
 
-function selectProgressionNode(kind: TreeKind, id: string) {
+function applyResearch(missing: { techs: string[]; civics: string[] }) {
   if (app.mode !== "自由") return;
+  const next = unlockResearch(progression, app.board, missing);
+  if (next.已解锁科技.size === app.board.已解锁科技.size &&
+      next.已解锁市政.size === app.board.已解锁市政.size) return;
   push();
-  if (kind === "科技") {
-    const next = new Set(app.board.已解锁科技);
-    for (const item of prerequisiteClosure(progression.techs, id)) next.add(item);
-    app.board = { ...app.board, 已解锁科技: next };
-  } else {
-    const next = new Set(app.board.已解锁市政);
-    for (const item of prerequisiteClosure(progression.civics, id)) next.add(item);
-    app.board = { ...app.board, 已解锁市政: next };
-  }
+  app.board = { ...app.board, ...next };
   render();
+}
+
+function unlockRequired() {
+  const missing = requiredResearch();
+  if (!missing) return;
+  $("placement-alert").hidden = true;
+  applyResearch(missing);
+}
+
+function selectProgressionNode(kind: TreeKind, id: string) {
+  applyResearch(kind === "科技" ? { techs: [id], civics: [] } : { techs: [], civics: [id] });
   renderProgression();
   wire();
 }
 
 function togglePolicy(id: string) {
   if (app.mode !== "自由") return;
-  push();
   const next = new Set(app.board.已装配政策);
   if (next.has(id)) next.delete(id);
   else if (next.size < 3) next.add(id);
+  else return;
+  push();
   app.board = { ...app.board, 已装配政策: next };
   render();
   renderProgression();
@@ -816,21 +834,24 @@ function openSettings() {
   wire();
 }
 
+let generatorDraft = app.mapConfigDraft;
 function renderMapGeneratorModal(): void {
   $("map-generator-content").innerHTML = renderMapGeneratorContent(
-    app.mapConfigDraft, app.mapReport, app.mapGenerationError,
+    generatorDraft, app.mapReport, app.mapGenerationError,
   );
 }
 
 function openMapGenerator(): void {
   if (app.mode !== "自由") return;
+  generatorDraft = app.mapConfigDraft;
+  app.mapGenerationError = undefined;
   renderMapGeneratorModal();
   $("map-generator-modal").hidden = false;
   wire();
 }
 
 function leaveApp() {
-  if (app.mode === "挑战") recordRun("返回入口");
+  if (app.mode === "挑战") { recordRun("返回入口"); setMode("自由"); }
   closePlans();
   $("settings-modal").hidden = true;
   $("map-generator-modal").hidden = true;
@@ -843,7 +864,7 @@ function leaveApp() {
 const signed = (v: Rat) => `${cmp(v, ZERO) > 0 ? "+" : ""}${fmt(v)}`;
 const deltaText = (values: ReadonlyMap<string, Rat>) => [...values].filter(([,v]) => !isZero(v))
   .map(([y,v]) => `${esc(y)} ${signed(v)}`).join(" · ") || "无净变化";
-function changesHtml(comparison: ReturnType<typeof compareBoards>, target?: string): string {
+function changesHtml(comparison: ReturnType<typeof compareYields>, target?: string): string {
   return comparison.changes.map(c => `<div class="change-row"><b>${esc(c.source)}${c.position ? ` @ ${esc(c.position)}` : ""}
     ${target ? c.position === target ? "（本格）" : "（已有区域）" : ""}</b>
     <span>${esc(c.yield)} ${signed(c.delta)} <small>(${fmt(c.before)} → ${fmt(c.after)})</small></span>
@@ -851,16 +872,30 @@ function changesHtml(comparison: ReturnType<typeof compareBoards>, target?: stri
 }
 function impactHtml(): string {
   const p = app.hovered ?? app.selected;
-  if (!p || app.brush.kind !== "区域" || app.settled) return `<small>选择区域并悬停地块，查看放置前后的变化。</small>`;
-  const issues = placementIssues(app.board, p, app.brush.id);
-  if (issues.length) return `<b>此处不可放置</b>${[...new Set(issues.map(formatLegalityIssue))].map(s => `<p>${esc(s)}</p>`).join("")}`;
-  const after = withDistrict(app.board, p, app.brush.id, rules.removedByDistrict,
-    app.mode === "自由" ? app.selectedCity : undefined);
-  const comparison = compareBoards(rules, app.board, after);
-  return `<b>放置后：${deltaText(comparison.delta)}</b>
+  const id = p && key(p);
+  const placed = id && lastPlacement?.id === id ? lastPlacement.change : undefined;
+  const comparison = placed ?? (id ? plan?.explain(id) : undefined);
+  if (!comparison || !id) {
+    if (p && !app.settled && app.brush.kind !== "区域") {
+      const result = applyEdit(rules, app.board, p, app.brush, editContext());
+      if (typeof result === "string") return esc(result);
+      return result === app.board ? "当前地块无需修改。" : "点击应用当前工具，可撤销。";
+    }
+    const issues = id && plan?.blocked.get(id);
+    if (issues) return `<b>此处不可放置</b>${[...new Set(issues.map(issueText))].map(s => `<p>${esc(s)}</p>`).join("")}`;
+    if (app.settled) return "本局已结算，可继续调整或返回选关。";
+    if (plan && !plan.options.size) {
+      const missing = requiredResearch();
+      const example = [...plan.blocked.values()].sort((a,b) => a.length - b.length)[0];
+      return missing ? "先解锁所需研究，再比较不同格子的收益。" :
+        esc(example?.[0] ? issueText(example[0]) : "没有可用地块");
+    }
+    return plan ? "悬停可建地块，比较本格与周边区域的收益变化。" : "选择地块应用当前工具。";
+  }
+  return `<b>${placed ? "已放置" : "预计变化"} · ${deltaText(comparison.delta)}</b>
     ${comparison.cities.filter(c => [...c.delta.values()].some(v => !isZero(v)))
       .map(c => `<p>${esc(c.name)}：${deltaText(c.delta)}</p>`).join("")}
-    ${changesHtml(comparison, key(p)) || "<p>此处没有产出变化。</p>"}`;
+    ${changesHtml(comparison, id)}`;
 }
 function downloadJson(name: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
@@ -873,6 +908,7 @@ let planPending: (() => void) | undefined;
 let planQuestion = "";
 function closePlans() { $("plans-modal").hidden = true; planPending = undefined; planFocus?.focus(); }
 function applyPlan(state: MapStateSnapshot) {
+  mapView.reset();
   push(); Object.assign(app, restoreMapState(app, state));
   app.mapReportBoard = undefined; app.selected = app.hovered = undefined;
   app.settled = undefined; render();
@@ -947,13 +983,30 @@ document.addEventListener("keydown", e => {
 });
 
 // ── 事件接线 ──────────────────────────────────────────────────────────
+$("heat-toggle").onclick = () => { heatOn = !heatOn; render(); };
+$("compare-sites").onclick = () => {
+  if (!plan?.options.size) return;
+  if (comparing) stopComparing();
+  else { comparing = true; $("right").scrollTop = 0; }
+  render();
+};
+$("sites").onclick = event => {
+  const b = (event.target as Element).closest("button");
+  if (!b || !comparing) return;
+  if (b.id === "clear-sites") { candidates = []; render(); }
+  const id = b.dataset.siteBuild;
+  if (id && candidates.includes(id) && plan?.options.has(id)) onClick(parseKey(id), true);
+};
+
 function wire() {
-  const guide = document.getElementById("guide-toggle");
-  if (guide) guide.onclick = () => { guideOpen = !guideOpen; render(); };
+  $("guide-toggle").onclick = () => { guideOpen = !guideOpen; renderTools(plan?.deltas(app.focusYield)); };
+  $("notice-unlock").onclick = unlockRequired;
   const hint = document.getElementById("next-hint");
   if (hint) hint.onclick = () => { hintCount++; render(); };
   const finish = document.getElementById("finish-level");
   if (finish) finish.onclick = () => { app.settled = "达成"; render(); };
+  const advance = document.getElementById("next-level");
+  if (advance) advance.onclick = () => startLevel(advance.dataset.next!);
   const resume = document.getElementById("continue-level");
   if (resume) resume.onclick = () => { app.settled = undefined; render(); };
   const exportPlay = document.getElementById("export-playtest");
@@ -989,32 +1042,19 @@ function wire() {
       if (dragging && !treeBoard.hasPointerCapture(event.pointerId)) stopDragging(event);
     };
   }
-  $("map").querySelectorAll<SVGGElement>("g.hex").forEach((g) => {
-    const p = parseKey(g.dataset.xy!);
-    g.onclick = () => onClick(p);
-    g.onmouseenter = () => {
-      app.hovered = p;
-      const tileinfo = document.getElementById("tileinfo");
-      if (tileinfo) tileinfo.innerHTML = tileInfo();
-      $("impact").innerHTML = impactHtml();
-    };
-    g.onmouseleave = () => {
-      app.hovered = undefined;
-      const tileinfo = document.getElementById("tileinfo");
-      if (tileinfo) tileinfo.innerHTML = tileInfo();
-      $("impact").innerHTML = impactHtml();
-    };
-  });
   document.querySelectorAll<HTMLElement>(".pb, .tool-button").forEach((b) => {
     b.onmouseenter = b.onfocus = () => { app.hoverBrush = JSON.parse(b.dataset.brush!); showBrushInfo(app.hoverBrush!); };
     b.onmouseleave = b.onblur = () => { app.hoverBrush = undefined; showBrushInfo(app.brush); };
     b.onclick = () => {
+      if (b.closest("#settings-modal")) $("settings-modal").hidden = true;
+      lastPlacement = undefined;
+      app.selected = app.hovered = undefined;
       app.brush = JSON.parse(b.dataset.brush!);
       app.hoverBrush = undefined;
       if (app.brush.kind === "区域") {
         const did = rules.effective(app.brush.id, app.board.文明);
         const main = rules.adjacency.get(did)?.find((r) => r.目标类别 !== "自身");
-        if (main) app.focusYield = main.产出类型;
+        if (main && (!app.level || app.level.目标.has(main.产出类型))) app.focusYield = main.产出类型;
       }
       render();
     };
@@ -1034,14 +1074,21 @@ function wire() {
     push(); app.board = { ...app.board, 领袖: leader.value }; render();
   };
   const city = document.getElementById("city") as HTMLSelectElement | null;
-  if (city) city.onchange = () => { app.selectedCity = city.value; render(); };
+  const chooseCity = (id: string) => {
+    app.selectedCity = id;
+    lastPlacement = undefined;
+    app.selected = app.hovered = undefined;
+    render();
+  };
+  if (city) city.onchange = () => chooseCity(city.value);
   document.querySelectorAll<HTMLElement>(".citysum").forEach((el) => {
-    el.onclick = () => { app.selectedCity = el.dataset.city!; render(); };
+    el.onclick = () => chooseCity(el.dataset.city!);
   });
   const undo = document.getElementById("undo");
   if (undo) undo.onclick = () => {
     const prev = app.undo.pop();
     if (prev) { if (app.mode === "挑战") runUndos++;
+      app.hovered = app.selected = undefined;
       Object.assign(app, restoreMapState(app, prev)); app.mapReportBoard = undefined;
       app.settled = undefined; render(); }
   };
@@ -1052,22 +1099,11 @@ function wire() {
   const retry = document.getElementById("retry");
   if (retry) retry.onclick = () => startLevel(app.level!.关卡id);
   const tolist = document.getElementById("tolist");
-  if (tolist) tolist.onclick = () => {
-    recordRun("返回关卡表");
-    app.level = undefined; app.levelStart = undefined; app.settled = undefined;
-    $("levellist").style.display = "";
-    $("play").style.display = "none";
-    $("levellist").innerHTML = levelListHtml(); wire();
+  if (tolist) tolist.onclick = () => { recordRun("返回关卡表"); setMode("挑战"); };
+  $("levellist").onclick = event => {
+    const row = (event.target as Element).closest<HTMLElement>("[data-lv]");
+    if (row?.dataset.lv) startLevel(row.dataset.lv);
   };
-  document.querySelectorAll<HTMLElement>("button.play").forEach((b) => {
-    b.onclick = () => startLevel(b.dataset.lv!);
-  });
-  document.querySelectorAll<HTMLElement>("tr[data-lv]").forEach((t) => {
-    t.onclick = () => {
-      const lv = levels.find((candidate) => candidate.关卡id === t.dataset.lv);
-      if (lv?.可开始) startLevel(t.dataset.lv!);
-    };
-  });
   const settings = document.getElementById("settings");
   if (settings) settings.onclick = openSettings;
   const mapGenerator = document.getElementById("map-generator");
@@ -1084,7 +1120,7 @@ function wire() {
   document.querySelectorAll<HTMLElement>("[data-map-preset]").forEach((button) => {
     button.onclick = () => {
       const preset = button.dataset.mapPreset as keyof typeof MAP_PRESETS;
-      app.mapConfigDraft = { ...MAP_PRESETS[preset], seed: app.mapConfigDraft.seed };
+      generatorDraft = { ...MAP_PRESETS[preset], seed: generatorDraft.seed };
       app.mapGenerationError = undefined;
       renderMapGeneratorModal(); wire();
     };
@@ -1098,15 +1134,17 @@ function wire() {
       ].map((name) => [name, String(data.get(name) ?? "")])) as never);
     };
     mapForm.onchange = () => {
-      try { app.mapConfigDraft = read(); app.mapGenerationError = undefined; renderMapGeneratorModal(); wire(); }
+      try { generatorDraft = read(); app.mapGenerationError = undefined; renderMapGeneratorModal(); wire(); }
       catch (error) { app.mapGenerationError = (error as Error).message; renderMapGeneratorModal(); wire(); }
     };
     mapForm.onsubmit = (event) => {
       event.preventDefault();
       try {
-        app.mapConfigDraft = read();
-        const result = generateSandboxMap(rules, app.mapConfigDraft, { context: app.board });
+        generatorDraft = read();
+        const result = generateSandboxMap(rules, generatorDraft, { context: app.board });
         push();
+        app.mapConfigDraft = generatorDraft;
+        mapView.reset();
         app.board = mergeGeneratedBoard(app.board, result.board);
         app.mapReport = result.report;
         app.mapReportBoard = app.board;
@@ -1126,7 +1164,7 @@ function wire() {
   }
   const randomSeed = document.getElementById("map-random-seed");
   if (randomSeed) randomSeed.onclick = () => {
-    app.mapConfigDraft = { ...app.mapConfigDraft, seed: Math.floor(Math.random() * 0x100000000) >>> 0 };
+    generatorDraft = { ...generatorDraft, seed: Math.floor(Math.random() * 0x100000000) >>> 0 };
     app.mapGenerationError = undefined;
     renderMapGeneratorModal(); wire();
   };
@@ -1192,12 +1230,18 @@ function setMode(m: "自由" | "挑战") {
   }
   const wasFree = app.mode === "自由";
   app.mode = m;
+  stopComparing();
+  plan = lastPlacement = undefined;
+  app.hoverBrush = undefined;
+  mapView.reset();
+  $("app-shell").classList.toggle("picking", m === "挑战");
   app.settled = undefined;
   document.body.dataset.mode = m;
   document.querySelectorAll<HTMLElement>(".tab").forEach((t) =>
     t.classList.toggle("on", t.dataset.mode === m));
   if (m === "自由") {
-    app.level = undefined; app.levelStart = undefined;
+    app.level = undefined;
+    $("levellist").replaceChildren();
     Object.assign(app, restoreMapState(app, freeState));
     if (!wasFree) app.undo = freeUndo;
     app.mapGenerationError = undefined; app.mapReportBoard = undefined;
@@ -1207,9 +1251,10 @@ function setMode(m: "自由" | "挑战") {
     $("play").style.display = "";
     render();
   } else {
-    app.level = undefined; app.levelStart = undefined;
+    app.level = undefined;
     $("plans").hidden = true; $("map-generator").hidden = true;
     for (const id of ["policies", "religion", "tech-tree", "civic-tree"]) $(id).hidden = true;
+    for (const id of ["modebar", "palette", "map", "impact", "breakdown", "totals", "citytotals"]) $(id).replaceChildren();
     $("levellist").innerHTML = levelListHtml();
     $("levellist").style.display = "";
     $("play").style.display = "none";
@@ -1218,7 +1263,7 @@ function setMode(m: "自由" | "挑战") {
 }
 
 document.querySelectorAll<HTMLElement>(".tab").forEach((t) => {
-  t.onclick = () => setMode(t.dataset.mode as "自由" | "挑战");
+  t.onclick = () => { if (t.dataset.mode !== app.mode) setMode(t.dataset.mode as "自由" | "挑战"); };
 });
 // 首页按钮使用事件委托，避免入口内容被重绘或旧缓存部分加载时丢失绑定。
 document.addEventListener("click", (event) => {
@@ -1226,6 +1271,26 @@ document.addEventListener("click", (event) => {
   const mode = target?.dataset.enterMode;
   if (mode === "自由" || mode === "挑战") enterMode(mode);
 });
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  if (comparing && !document.querySelector(".modal:not([hidden])")) { stopComparing(); render(); return; }
+  const modal = document.querySelector<HTMLElement>(".modal:not([hidden])");
+  modal?.querySelector<HTMLButtonElement>(".modal-close")?.click();
+});
+// 用实际六边形渲染器绘制一幅小型地图，首页不访问玩家存档。
+function homeMap() {
+  const demo = sandboxBoard();
+  const tiles = new Map([...demo.tiles].filter(([id]) => {
+    const { q, r } = parseKey(id);
+    return Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r)) <= 2;
+  }));
+  for (const id of ["-2,0", "-2,2", "-1,2"]) tiles.set(id, { 地形:"TERRAIN_COAST" });
+  for (const id of ["0,-2", "1,-2", "2,-2", "2,-1"]) tiles.set(id, { 地形:"TERRAIN_GRASS_MOUNTAIN" });
+  for (const [id,d] of [["1,-1","CAMPUS"],["-1,0","HOLY_SITE"],["0,1","COMMERCIAL_HUB"]])
+    tiles.set(id,{ 地形:"TERRAIN_PLAINS", 区域:"DISTRICT_"+d });
+  return renderMap(rules, { ...demo, tiles, 城市: undefined, 河道: [] }, { terrainArt: false });
+}
+$("home-map").innerHTML = homeMap();
 const home = document.getElementById("home");
 if (home) home.onclick = leaveApp;
 const homeSettings = document.getElementById("home-settings");
@@ -1242,5 +1307,5 @@ const civicTreeButton = document.getElementById("civic-tree");
 if (civicTreeButton) civicTreeButton.onclick = () => openProgression("文化");
 document.getElementById("settings")?.setAttribute("aria-label", "设置");
 document.querySelectorAll<HTMLElement>("[data-build-version]").forEach(el => {
-  el.textContent = `v${BUILD_INFO.version} · ${BUILD_INFO.revision} · ${BUILD_INFO.terrainArt ? "地形素材版" : "图标版"}`;
+  el.textContent = `v${BUILD_INFO.version} · ${BUILD_INFO.revision} · ${BUILD_INFO.terrainArt ? "地形素材版" : "矢量地图版"}`;
 });

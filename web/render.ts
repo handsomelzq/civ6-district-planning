@@ -8,6 +8,8 @@ import { cityTerritoryOwners, type BoardState, type Tile } from "../src/board.ts
 import { type Rules } from "../src/rules.ts";
 import { type YieldTree, type Leaf } from "../src/evaluate.ts";
 import { fmt, isZero, type Rat, cmp, sub, add, ZERO } from "../src/rational.ts";
+import { type Grade, siteColors } from "./sites.ts";
+import { landDetail } from "./land.ts";
 import { localIconSrc } from "./local_icons.ts";
 import { terrainArtFor, TERRAIN_ART_INSTALLED } from "./terrain_art.ts";
 
@@ -187,6 +189,8 @@ export type MapOpts = {
   /** 坐标键 → 该格的预览增量（悬停时算好传进来）。 */
   readonly preview?: ReadonlyMap<string, Rat>;
   readonly 预览产出?: string;
+  readonly grades?: ReadonlyMap<string, Grade>;
+  readonly sites?: readonly string[];
   /** 坐标键 → 不可放置的原因。置灰并显示原因，不做「可点但报错」。 */
   readonly blocked?: ReadonlyMap<string, string>;
   readonly selectedCity?: string;
@@ -229,7 +233,7 @@ export function renderMap(rules: Rules, b: BoardState, o: MapOpts = {}): string 
     const cls = ["hex", neutral ? "neutral" : "", territory ? `territory-${territory}` : "",
                  blockedWhy ? "blocked" : "", isSel ? "sel" : "",
                  isHov ? "hov" : ""].filter(Boolean).join(" ");
-    parts.push(`<g class="${cls}" data-xy="${k}"${territory ? ` data-city-territory="${esc(territory)}"` : ""}>`);
+    parts.push(`<g class="${esc(cls)}" data-xy="${k}"${territory ? ` data-city-territory="${esc(territory)}"` : ""}>`);
     parts.push(`<polygon points="${hexPoints(c.x, c.y)}" fill="${fill}"/>`);
     if (art) {
       const signed = (v: number) => `${v < 0 ? "n" : "p"}${Math.abs(v)}`;
@@ -245,6 +249,7 @@ export function renderMap(rules: Rules, b: BoardState, o: MapOpts = {}): string 
       parts.push(`</g><polygon class="hex-outline" points="${hexPoints(c.x, c.y)}" fill="none" pointer-events="none"/>`);
     }
     if (t.湖泊 && !art) parts.push(`<polygon points="${hexPoints(c.x, c.y)}" class="lake-surface"/>`);
+    if (!art) parts.push(landDetail(t, c.x, c.y));
     const terrainIcon = localIconSrc(t.地形);
     if (terrainIcon && !art) {
       parts.push(`<image class="terrain-icon" href="${terrainIcon}" aria-label="${esc(rules.name(t.地形))}" x="${(c.x - 24).toFixed(1)}" y="${(c.y + 6).toFixed(1)}" width="16" height="16"/>`);
@@ -285,10 +290,20 @@ export function renderMap(rules: Rules, b: BoardState, o: MapOpts = {}): string 
         parts.push(`<text x="${c.x.toFixed(1)}" y="${(c.y + 24).toFixed(1)}" class="bcount">▪${t.建筑!.length}</text>`);
       }
     }
+    const grade = o.grades?.get(k);
+    const marker = o.sites?.indexOf(k) ?? -1;
+    if (grade || marker >= 0) {
+      const color = grade ? siteColors[grade] : "none";
+      const edge = marker === 0 ? "#fff3bd" : marker === 1 ? "#a4f5ff" : color;
+      parts.push(`<polygon class="heat-tile" points="${hexPoints(c.x,c.y)}" fill="${color}" fill-opacity="${grade === "flat" ? .45 : .74}" style="stroke:${edge};stroke-width:${marker >= 0 ? 4 : 1.8}"/>`);
+    }
+    if (marker >= 0) {
+      parts.push(`<g class="site-pin" transform="translate(${c.x},${c.y - 19})"><circle r="10" fill="${marker ? "#a4f5ff" : "#fff3bd"}"/><text y="4.5">${marker ? "B" : "A"}</text></g>`);
+    }
     const pv = o.preview?.get(k);
-    if (pv !== undefined && !isZero(pv)) {
-      const col = yieldColor(o.预览产出 ?? "科技");
-      parts.push(`<text x="${c.x.toFixed(1)}" y="${(c.y + 4).toFixed(1)}" class="pv" fill="${col}">+${fmt(pv)}</text>`);
+    if (pv !== undefined && (grade || !isZero(pv))) {
+      const col = grade ? "#fffdfa" : yieldColor(o.预览产出 ?? "科技");
+      parts.push(`<text x="${c.x.toFixed(1)}" y="${(c.y + 4).toFixed(1)}" class="pv" fill="${col}">${cmp(pv, ZERO) > 0 ? "+" : ""}${fmt(pv)}</text>`);
     }
     if (blockedWhy) {
       parts.push(`<polygon points="${hexPoints(c.x, c.y)}" class="veil"/>`);
@@ -303,12 +318,11 @@ export function renderMap(rules: Rules, b: BoardState, o: MapOpts = {}): string 
 
 // ── 产出汇总 ──────────────────────────────────────────────────────────
 export function renderTotals(tree: YieldTree, 高亮?: string): string {
-  const rows = ALL_YIELDS.map((y): [string, Rat] => [y, tree.合计.get(y) ?? ZERO])
-    .sort((a, z) => cmp(z[1], a[1]));
+  const rows = ALL_YIELDS.map((y): [string, Rat] => [y, tree.合计.get(y) ?? ZERO]);
   return rows.map(([y, v]) =>
-    `<div class="tot ${y === 高亮 ? "hi" : ""}" data-yield="${esc(y)}">
+    `<button aria-pressed="${y === 高亮}" class="tot ${y === 高亮 ? "hi" : ""}" data-yield="${esc(y)}">
        <span class="dot" style="background:${yieldColor(y)}"></span>
-       <span class="yname">${esc(y)}</span><b>${fmt(v)}</b></div>`).join("");
+       <span class="yname">${esc(y)}</span><b>${fmt(v)}</b></button>`).join("");
 }
 
 // ── 拆解面板：按地图区块汇集区域、建筑与各产出，仅展示非零贡献 ──────

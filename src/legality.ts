@@ -97,7 +97,7 @@ export function validateDistrictTile(
       position, id,
     ));
   }
-  if (tile.资源 !== undefined) {
+  if (tile.资源 !== undefined && id !== "DISTRICT_CITY_CENTER") {
     const resource = rules.resources.get(tile.资源);
     const name = rules.name(tile.资源);
     if (!resource || resource.资源类别 !== "加成") {
@@ -227,6 +227,13 @@ const cityNameFor = (board: BoardState, cityId: string): string =>
   board.城市?.find((city) => city.id === cityId)?.名称 ??
   (cityId === "单城" ? "本城" : cityId);
 
+export function missingResearch(district: District, board: BoardState) {
+  return {
+    techs: district.前置科技.filter(id => !board.已解锁科技.has(id)),
+    civics: district.前置市政.filter(id => !board.已解锁市政.has(id)),
+  };
+}
+
 const researchIssues = (
   district: District | undefined,
   rules: Rules,
@@ -236,10 +243,7 @@ const researchIssues = (
 ): LegalityIssue[] => {
   if (!district) return [];
   const out: LegalityIssue[] = [];
-  const missingTech = district.前置科技.filter((tech) =>
-    !board.已解锁科技.has(tech));
-  const missingCivic = district.前置市政.filter((civic) =>
-    !board.已解锁市政.has(civic));
+  const { techs: missingTech, civics: missingCivic } = missingResearch(district, board);
   if (missingTech.length) {
     out.push(issue(
       "E14t", "研究",

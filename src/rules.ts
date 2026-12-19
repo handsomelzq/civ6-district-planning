@@ -93,7 +93,7 @@ export const TABLE_FILES = [
   // 只为把 id 显示成可读名（文明 / 领袖），求值本身用不到
   "civs.csv", "leaders.csv",
   "trait_adjacency_modifiers.csv",
-  "religion_beliefs.csv",
+  "religion_beliefs.csv", "tech_tree.csv", "civic_tree.csv",
 ] as const;
 
 export type TableTexts = Record<(typeof TABLE_FILES)[number], string>;
@@ -238,6 +238,8 @@ export class Rules {
     for (const [id, d] of districts) names.set(id, d.名称);
     for (const [id, b] of buildings) names.set(id, b.名称);
     for (const [id, r] of resources) names.set(id, r.名称);
+    for (const r of load("tech_tree.csv")) names.set(r["科技id"], r["名称"]);
+    for (const r of load("civic_tree.csv")) names.set(r["市政id"], r["名称"]);
     const civAbility = new Map<string, string>();
     for (const r of load("civs.csv")) {
       names.set(r["文明id"], r["名称"]);

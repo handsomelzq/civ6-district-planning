@@ -71,20 +71,22 @@ h4{font-size:10px;text-transform:uppercase;letter-spacing:.14em;color:var(--mute
 .home-title em{display:block;color:var(--gold);font-style:normal}
 .home-copy{max-width:470px;color:var(--muted);margin-top:24px;font-size:13px}
 .home-copy b{color:var(--ink);font-weight:500}
-.home-constellation{height:230px;position:relative;display:grid;place-items:center}
-.home-constellation:before{content:"";position:absolute;inset:15px 28px;background:
-  linear-gradient(30deg,transparent 48%,rgba(209,178,106,.26) 49%,transparent 50%),
-  linear-gradient(150deg,transparent 48%,rgba(102,199,196,.20) 49%,transparent 50%);
-  background-size:72px 124px;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);opacity:.7}
-.home-tile{position:absolute;width:74px;height:86px;display:grid;place-items:center;
-  background:rgba(17,35,43,.90);border:1px solid var(--line-strong);
-  clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);
-  box-shadow:0 0 32px rgba(102,199,196,.12)}
-.home-tile img{width:45px;height:45px;object-fit:contain;filter:drop-shadow(0 4px 6px rgba(0,0,0,.45))}
-.home-tile:nth-child(1){top:5px;left:42%}.home-tile:nth-child(2){top:70px;left:13%}
-.home-tile:nth-child(3){top:70px;right:14%}.home-tile:nth-child(4){bottom:4px;left:42%}
-.home-tile:nth-child(5){top:92px;left:42%;opacity:.8;border-color:var(--teal)}
-.home-tile:nth-child(5) img{width:30px;height:30px}
+#home-screen{background:radial-gradient(ellipse at 70% 40%,#1b3e44,transparent 55%),linear-gradient(145deg,#0d1d29,#09141c)}
+.home-hero{align-items:center;padding:42px 0 48px}
+.atlas{position:relative;display:grid;place-items:center;aspect-ratio:1;width:100%;max-width:440px;margin:auto;border-radius:50%;background:repeating-conic-gradient(#bdac7770 0deg .36deg,transparent .36deg 3deg);border:1px solid #ac95675c}
+.atlas:before,.atlas:after{content:"";position:absolute;inset:2%;border:1px solid #b99b57a3;border-radius:50%;background:radial-gradient(#24565a,#122a32)}
+.atlas:after{inset:9%;background:none;border:1px dashed #aa986396}
+.atlas i{position:absolute;top:2%;font:15px Georgia;color:var(--gold-hot)}
+#home-map .terrain-icon,#home-map .feature-icon{display:none}
+#home-map{width:80%;z-index:1;filter:drop-shadow(0 15px 14px #040f18aa);pointer-events:none}
+#home-screen .home-title{font-weight:600;letter-spacing:.08em}
+#home-screen .home-kicker{font-size:11px;letter-spacing:.29em}
+#home-screen .mode-card{background:linear-gradient(130deg,#253d43,#13242e);border-top:2px solid var(--gold);border-radius:6px;min-height:100px}
+#home-screen .mode-card:first-child{background:linear-gradient(115deg,#265351,#18343a);border-color:#639989;border-top-color:#9adacc}
+#home-screen .mode-card:first-child strong{color:#aff1df}
+#home-screen .mode-card small{font-size:12px;color:#cad8d8}
+#home-screen .home-tools a,#home-screen .home-tools button{color:#b8cbca;border-color:transparent;box-shadow:none}
+@media(max-width:720px){.atlas{max-width:210px;grid-row:1}.home-tools{justify-content:center}#home-screen .home-hero{padding:14px 0;text-align:center}#home-screen .home-title em{display:inline}#home-screen .home-copy{margin:14px auto}#home-screen .mode-card{min-height:78px;padding:12px}}
 .home-actions{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:25px}
 .mode-card{min-height:118px;padding:18px 20px;text-align:left;position:relative;overflow:hidden;
   border-color:rgba(209,178,106,.36);background:linear-gradient(135deg,rgba(27,49,57,.95),rgba(15,27,34,.94))}
@@ -152,7 +154,7 @@ aside{background:rgba(13,24,31,.70);border-right:1px solid var(--line)}
 
 #play{min-height:100%}#tileinfo{font-size:11px;color:var(--muted);margin:0 0 10px;min-height:16px}
 #map{padding:10px 4px 14px;background:rgba(5,13,18,.28);border:1px solid rgba(169,190,188,.12);min-height:330px}
-#map.multi svg{min-width:1050px}svg{width:100%;height:auto;display:block}
+svg{width:100%;height:auto;display:block}
 g.hex polygon{stroke:#081117;stroke-width:1.4}g.hex{cursor:pointer}
 g.hex:hover polygon:first-child{stroke:var(--teal);stroke-width:2.7}g.hex.sel polygon:first-child{stroke:#fff1bc;stroke-width:2.5}
 g.hex.blocked{cursor:not-allowed}g.hex.neutral polygon:first-child{filter:saturate(.45) brightness(.68)}
@@ -441,28 +443,187 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
 .lesson{border-left:2px solid var(--gold);padding:8px 14px;margin:14px 0}.lesson p{font-size:12px;line-height:1.7}
 .import-plan{display:flex;gap:8px;align-items:center}.import-plan input{max-width:210px}
 @media(max-width:700px){.plan-slots{grid-template-columns:1fr}.header-tools{flex-wrap:wrap}}
+/* 规划台的可视区域由屏幕决定。工具与明细独立滚动，地图按完整视野缩放。 */
+[hidden]{display:none!important}
+#app-shell{height:100dvh;min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr)}
+#app-shell header{height:55px}
+#app-shell main{min-height:0;grid-template-columns:clamp(205px,20vw,286px) minmax(0,1fr) clamp(247px,23vw,350px)}
+#app-shell main>section,#palette{min-height:0;padding:12px;scrollbar-width:thin;scrollbar-color:#52625c transparent}
+#stage{display:flex;flex-direction:column;gap:8px}
+#modebar{padding:8px 10px;gap:7px;margin:0;flex:none;font-size:12px}
+#modebar select,#modebar button{padding:5px 7px;font-size:12px}
+#modebar label select{max-width:124px}
+#modebar .civ-ability{padding:0}
+#modebar .lesson,#modebar .lvfoot,#modebar .goal{margin:0}
+#modebar .lesson{padding:1px 8px}
+#modebar .lesson button{margin-left:10px}
+#modebar .settle{width:100%}
+#play{display:flex;flex:1;flex-direction:column;min-height:310px;gap:6px}
+#map{flex:1;min-height:220px;overflow:auto;padding:0;overscroll-behavior:contain;scrollbar-width:thin;
+  background:radial-gradient(ellipse at center,#233d40,#0b1a21 80%)}
+#map>svg{height:var(--zoom,100%);width:var(--zoom,100%);min-width:0}
+#map.all-blocked .veil{opacity:.12}
+#map .pv{font-size:17px;stroke-width:4.5}
+#map .veil{fill:rgba(5,10,13,.4)}
+#map g.hex:hover .hex-outline,#map g.hex.sel .hex-outline{stroke:var(--gold-hot);stroke-width:3.5}
+.map-strip,#placement-summary,.zoom-tools,.map-foot{display:flex;align-items:center;gap:7px}
+.map-strip,.map-foot{justify-content:space-between;flex-wrap:wrap}
+.map-strip{font-size:13px;color:var(--gold-hot)}
+.map-strip button{padding:4px 8px;font-size:12px}
+#placement-summary{flex-wrap:wrap}
+#placement-summary span,.map-foot{color:var(--muted);font-size:12px}
+#unlock-required,#notice-unlock{color:#f7e8b8;border-color:#c9a257;background:#453b27}
+#zoom-fit{min-width:58px}
+#quick-guide,#tileinfo,#save-status,#diag{margin:0;padding:0}
+#tileinfo{flex:1;color:#d3e1dd;line-height:1.6;min-height:19px}
+#diag:empty,#citytotals:empty,#right>h4:has(+ #citytotals:empty){display:none}
+#map-generation-summary .map-report{margin:0;padding:5px 8px;font-size:11px}
+#map-generation-summary{flex:none}
+#palette{gap:8px}
+.palette-items{scrollbar-width:thin}
+#palette .pgroup{margin-bottom:12px;padding-bottom:10px}
+#palette .pb{font-size:12px;min-height:41px;gap:5px;padding:4px 5px}
+#palette .pb span{white-space:normal;line-height:1.35}
+#palette .pb-icon{width:24px;height:24px}
+#palette .brush-info{max-height:27%;padding:9px}
+#palette .brush-info b{font-size:14px;margin-bottom:4px}
+#palette .brush-info div{padding:3px 0}
+#right{display:block;grid-column:auto}
+#right>h4{font-size:11px;margin:14px 0 7px}
+#right>h4:first-child{margin-top:0}
+#impact{max-height:clamp(130px,28vh,340px);line-height:1.6;padding:10px;background:#12272c;border-left:2px solid var(--teal)}
+#impact b{color:#e5cf94}
+.citysum{width:100%;text-align:left}
+#totals{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+#totals .tot{font-size:12px;padding:7px 9px;text-align:left;box-shadow:none;gap:6px;border-color:var(--line)}
+#totals .tot.hi{border-color:var(--gold);color:var(--gold-hot)}
+#totals .tot b{font-size:16px}
+#app-shell.picking main{display:block;overflow:auto}
+#app-shell.picking #palette,.picking #right,.picking #modebar,.picking #map-generation-summary{display:none}
+#levellist{width:min(1020px,100%);margin:4vh auto;padding:12px;overflow:auto}
+#levellist h2{font-size:30px;color:var(--gold-hot);margin-bottom:10px}
+#levellist details{margin-top:24px}
+#levellist summary{cursor:pointer;color:var(--gold)}
+#levellist .route-card{justify-content:space-between;border-top:2px solid var(--gold);min-height:164px}
+#levellist .route-card b{font:18px var(--display)}
+@media(max-width:1040px){
+  #app-shell header{gap:6px;padding:0 8px}
+  .brand{min-width:0}.brand small{display:none}
+  #app-shell .header-tool{padding:6px}
+  #app-shell main>section,#app-shell #palette{padding:8px}
+  #modebar label select{max-width:98px}
+}
+@media(max-width:880px){
+  #app-shell{display:block;height:auto}
+  #app-shell header{height:auto;min-height:46px;flex-wrap:wrap;padding:5px 8px}
+  .header-tools{flex-wrap:wrap;gap:2px}
+  #app-shell main{display:grid;grid-template-columns:1fr}
+  #app-shell #palette{display:block;overflow:auto;border:0}
+  #palette .palette-items,#palette .pgroup,#palette .prow{display:flex;align-items:center;gap:5px}
+  #palette .pgroup{flex:none;margin:0;padding:0;border:0}
+  #palette .pgroup h4,#palette .brush-info{display:none}
+  #palette:focus-within .brush-info{display:block;max-height:92px;margin-top:6px}
+  #palette .pb{min-width:78px}
+  #play{height:clamp(315px,47dvh,520px);flex:none}
+  #app-shell .header-tools{width:100%;flex-wrap:nowrap;overflow:auto;justify-content:space-between}
+  #app-shell .header-tool{white-space:nowrap;padding:5px 3px}
+  #app-shell #stage{overflow:visible}
+  #right{grid-column:1/-1}
+  #totals{grid-template-columns:repeat(3,1fr)}
+  #levellist{margin:0 auto}
+}
+/* 决策工具共用相同的图例和候选标记 */
+:root{--muted:#abc0c2;--faint:#96aeb2;--gold-hot:#f6db99;--line:rgba(177,202,195,.2)}
+#site-tools,#heat-key,.site-title,.site-slots{display:flex;align-items:center;gap:7px}
+#site-tools{font-size:12px;flex-wrap:wrap}
+#site-tools button,#sites button{font-size:12px;padding:5px 10px}
+#site-tools button[aria-pressed=true]{color:#9ee8d9;background:#173937;border-color:#61988c}
+#heat-key{color:var(--muted);font-size:11px;gap:4px}
+#heat-key i{width:11px;height:12px;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);margin-left:3px;background:#e87869}
+#heat-key i:nth-child(2){background:#566778}#heat-key i:nth-child(3){background:#3c9998}
+#heat-key i:nth-child(4){background:#55d6ae}#heat-key i:nth-child(5){background:#ffc85b}
+#compare-sites{margin-left:auto}
+.heat-tile,.site-pin,.land-art{pointer-events:none}
+.site-pin text{font-weight:900;font-size:13px;fill:#10212a}
+#map g.hex:hover .heat-tile{filter:brightness(1.25);stroke:#fff!important}
+#map .pv{font-size:15px;font-variant-numeric:tabular-nums;stroke:#0b2330;stroke-width:4px}
+#sites{background:#0b1c24;border:1px solid #517471;padding:10px;font-size:12px;margin-top:12px}
+#sites p,#sites small{color:var(--muted);font-size:11px;display:block}
+.site-title{justify-content:space-between;color:var(--gold-hot);margin-bottom:6px}
+.site-slots{margin-top:8px}
+.site-slots>*{flex:1;padding:10px 0;text-align:center;border:1px dashed var(--line)}
+#sites .site-slots button{border:1px solid var(--gold);color:#fff3bd}
+#sites .site-slots button+button{color:#a4f5ff;border-color:#85b5c0}
+#sites table{width:100%;margin:9px 0;border-collapse:collapse;font-variant-numeric:tabular-nums}
+#sites td,#sites th{padding:5px 1px;text-align:right;border-bottom:1px solid var(--line)}
+#sites th{color:var(--muted);font-weight:500}#sites th:first-child{text-align:left}
+#sites summary{cursor:pointer;padding:4px;color:var(--gold-hot)}
+.gain{color:#77e0bb}.loss{color:#ff9781}
+#app-shell #stage{background:radial-gradient(ellipse at 45% 45%,#1c3339,transparent 70%),#0b171e}
+#map{background:radial-gradient(ellipse,#254449 0%,#0c2029 70%,#0b1a20);border-radius:6px}
+#modebar{border-top:1px solid #ad9051;background:linear-gradient(115deg,#1a3037,#13242c);border-radius:5px}
+#app-shell button{border-radius:5px}
+#app-shell button.tab{border-radius:0}
+#palette .pb{background:#192e35}
+#palette .pb.on{background:#443c2b;box-shadow:inset 3px 0 var(--gold-hot)}
+#palette .pb:hover{background:#244448}
+#app-shell #right,#app-shell #palette{background:#0e2028}
+#app-shell #right>h4,#palette h4{font-size:12px;letter-spacing:.07em}
+#map .land-art + .terrain-icon{opacity:.7}
+#map .land-art ~ .feature-icon:is([href*="FOREST"],[href*="JUNGLE"]),#map .land-art + .terrain-icon[href*="MOUNTAIN"]{display:none}
+#map .land-art ~ .terrain-icon{width:11px;height:11px}
+#app-shell header{background:#0e1c23;box-shadow:0 2px 10px #0003}
+#app-shell .header-tool{font-size:12px}
+#app-shell .header-tool:hover{background:#1c353b}
+#app-shell .header-tool#map-generator{color:#ebcf91;border-color:#756842}
+#app-shell .header-tool#plans{color:var(--teal)}
+#app-shell .brand h1{font-size:17px}
+#app-shell .brand small{font-size:9px}
+#map .veil{fill:rgba(5,10,13,.33)}
+#map g.hex.blocked:hover .veil{fill:rgba(225,109,82,.25)}
+@media(max-width:880px){
+  #app-shell .header-tool{font-size:11px}
+  #heat-key{order:3;width:100%;justify-content:center}
+  #play{height:auto;min-height:0}#map{flex:none;height:clamp(235px,36dvh,490px)}
+  #stage{gap:4px}
+  #right:has(#sites:not([hidden])){display:flex;flex-direction:column}
+  #sites{margin-top:5px;order:-1}
+}
+.journey{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;color:var(--gold-hot)}
+.journey small{letter-spacing:.28em;color:var(--teal)}
+#levellist .level-route{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.chapter h3{font:15px var(--sans);color:#d4e6e1;margin-bottom:14px}
+#levellist .route-card{display:grid;grid-template-columns:38px auto;justify-content:stretch;align-items:center;width:100%;margin:10px 0;min-height:134px;gap:7px;padding:13px;border-radius:5px}
+#levellist .route-card img{width:36px}
+#levellist .route-card b{display:block;font-size:16px;margin:5px 0}
+#levellist .route-card em{grid-column:1/-1;font-style:normal;letter-spacing:.2em;color:var(--gold-hot)}
+#levellist .route-card i{font-style:normal;color:#81918f}
+#levellist{margin:1vh auto;max-width:1200px;width:100%}
+#modebar #next-level{background:#245953;color:#dffbf4}
+#modebar .settle{margin:0;padding:9px}
+.settle .stitle,.settle .stars{display:inline-block;margin:0 10px 0 0}
+.settle summary{color:#bcdad4;cursor:pointer}
+#modebar .lesson p{font-size:12px}
+#modebar .lesson{flex:1;min-width:180px}
+#modebar .lesson b{font-weight:500}
+@media(max-width:1000px){#levellist .level-route{grid-template-columns:1fr 1fr}}
+@media(max-width:560px){#levellist .level-route{grid-template-columns:1fr}#levellist .route-card{min-height:88px;grid-template-columns:40px 1fr auto}#levellist .route-card em{grid-column:auto}}
 </style>
 
 <div id="home-screen">
   <div class="home-shell">
-    <div class="home-topline"><span class="home-mark"><span>✦</span></span><span>规则镜像 · 版本 01</span></div>
+    <div class="home-topline"><span class="home-mark"><span>✦</span></span><span>六边形地图　/　城市规划</span></div>
     <div class="home-hero">
       <div>
         <div class="home-kicker">CIVILIZATION VI · DISTRICT PLANNING</div>
         <h1 class="home-title">区域<em>规划台</em></h1>
-        <p class="home-copy">把每一次区域落位变成一张可验证的布局图。<b>选择文明、城市与环境，开始规划。</b></p>
+        <p class="home-copy">同一座学院，隔一格山，科技能差多少？</p>
         <div class="home-actions">
-          <button class="mode-card" data-enter-mode="自由"><strong>自由模式</strong><small>多城沙盒 · 自由布局 · 查看完整产出</small></button>
-          <button class="mode-card" data-enter-mode="挑战"><strong>挑战模式</strong><small>残局关卡 · 有限配额 · 追求三星</small></button>
+          <button class="mode-card" data-enter-mode="自由"><strong>自由模式</strong><small>多城布局 · 收益对比</small></button>
+          <button class="mode-card" data-enter-mode="挑战"><strong>挑战模式</strong><small>九道残局 · 挑战三星</small></button>
         </div>
       </div>
-      <div class="home-constellation" aria-hidden="true">
-        <div class="home-tile"><img src="civ6-ui/icons/DISTRICT_CAMPUS.png" alt=""></div>
-        <div class="home-tile"><img src="civ6-ui/icons/TERRAIN_GRASS_MOUNTAIN.png" alt=""></div>
-        <div class="home-tile"><img src="civ6-ui/icons/DISTRICT_HOLY_SITE.png" alt=""></div>
-        <div class="home-tile"><img src="civ6-ui/icons/DISTRICT_HANSA.png" alt=""></div>
-        <div class="home-tile"><img src="civ6-ui/icons/DISTRICT_CITY_CENTER.png" alt=""></div>
-      </div>
+      <div class="atlas" aria-hidden="true"><div id="home-map"></div><i>N</i></div>
     </div>
     <div class="home-tools">
       <button class="home-tool" id="home-settings">⚙ 设置</button>
@@ -478,7 +639,7 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
   <header>
     <div class="brand">
       <img class="brand-icon" src="civ6-ui/icons/DISTRICT_CITY_CENTER.png" alt="">
-      <div><h1>区域规划台</h1><small>规则镜像 / STATIC EVALUATOR</small></div>
+      <div><h1>区域规划台</h1><small>DISTRICT PLANNER</small></div>
     </div>
     <div class="tabs">
       <button class="tab" data-mode="自由">自由</button>
@@ -497,23 +658,37 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
   </header>
   <main>
     <aside id="palette"></aside>
-    <section>
+    <section id="stage">
       <div id="modebar"></div>
-      <small id="save-status" role="status"></small>
       <div id="map-generation-summary" hidden></div>
       <div id="levellist" style="display:none"></div>
       <div id="play">
-        <div id="quick-guide"></div>
-        <div id="tileinfo"></div>
-        <div id="map"></div>
+        <div class="map-strip">
+          <div id="placement-summary" role="status"></div>
+          <div class="zoom-tools">
+            <button id="zoom-out" aria-label="缩小地图">−</button>
+            <button id="zoom-fit" title="恢复全图" aria-label="恢复全图">全图</button>
+            <button id="zoom-in" aria-label="放大地图">＋</button>
+            <button id="guide-toggle" aria-controls="quick-guide">引导</button>
+          </div>
+        </div>
+        <div id="site-tools" hidden>
+          <button id="heat-toggle" aria-pressed="true">收益热力图</button>
+          <div id="heat-key"><i></i>负值<i></i>零<i></i>较低<i></i>较高<i></i>最高</div>
+          <button id="compare-sites" aria-pressed="false">候选对比</button>
+        </div>
+        <div id="quick-guide" hidden></div>
+        <div id="map" tabindex="0" role="region" aria-label="规划地图，放大后可滚动查看"></div>
+        <div class="map-foot"><div id="tileinfo"></div><small id="save-status" role="status"></small></div>
         <div id="diag"></div>
       </div>
     </section>
     <section id="right">
+      <h4>总产出 · 点击切换地图预览</h4>
+      <div id="totals"></div>
+      <div id="sites" hidden aria-live="polite"></div>
       <h4>放置影响</h4>
       <div id="impact"></div>
-      <h4>产出</h4>
-      <div id="totals"></div>
       <h4 style="margin-top:18px">城市</h4>
       <div id="citytotals"></div>
       <h4 style="margin-top:18px">加成明细</h4>
@@ -557,9 +732,10 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
       <button class="modal-close" id="placement-alert-close" aria-label="关闭">×</button>
     </div>
     <p id="placement-alert-body"></p>
-    <div class="notice-hint">请检查上方条件。自由模式可解锁研究；挑战模式须在给定条件内调整位置。</div>
+    <button id="notice-unlock" hidden>解锁所需研究及前置</button>
+    <div id="notice-hint" class="notice-hint" hidden>解锁后请手动选择地块。研究和建造可以分别撤销。</div>
   </div>
 </div>
 
 <!-- 使用单文件入口，保证本地 file:// 与 GitHub Pages 都能正常执行模式按钮。 -->
-<script src="dist/app.bundle.js?v=0.5.1"></script>
+<script src="dist/app.bundle.js?v=0.7.0"></script>

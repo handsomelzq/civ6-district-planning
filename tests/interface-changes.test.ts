@@ -7,7 +7,7 @@ import { PRESETS, randomSandboxBoard, sandboxBoard } from "../web/presets.ts";
 import { brushInfo } from "../web/brush_info.ts";
 import { renderBreakdown, renderMap } from "../web/render.ts";
 import {
-  eraIndex, loadProgression, prerequisiteClosure, progressionGraphLayout,
+  eraIndex, loadProgression, unlockResearch, prerequisiteClosure, progressionGraphLayout,
 } from "../web/progression.ts";
 import { evaluate } from "../src/evaluate.ts";
 import { distance } from "../src/hex.ts";
@@ -27,6 +27,7 @@ const texts = Object.fromEntries(["terrains.csv", "features.csv"].map((f) =>
   [f, readFileSync(join(root, f), "utf8")]));
 const page = readFileSync(join(root, "..", "web", "index.html"), "utf8");
 const appSource = readFileSync(join(root, "..", "web", "app.ts"), "utf8");
+const editorSource = readFileSync(join(root, "..", "src", "editor.ts"), "utf8");
 const buildSource = readFileSync(join(root, "..", "Tools", "build_web.mjs"), "utf8");
 const bundle = readFileSync(join(root, "..", "web", "dist", "app.bundle.js"), "utf8");
 const progression = loadProgression(Object.fromEntries(
@@ -56,6 +57,8 @@ test("多城预设每一行没有内部空洞，中立填补格不归属城市",
 });
 
 test("汉萨悬停说明显示特色商业中心 +2，并展示地形地貌核心信息", () => {
+  const academy = brushInfo({ kind: "区域", id: "DISTRICT_CAMPUS" }, R, undefined, texts);
+  assert.equal(academy.lines.filter(row => row.includes("山脉")).length, 1);
   const hansa = brushInfo({ kind: "区域", id: "DISTRICT_INDUSTRIAL_ZONE" },
     R, "CIVILIZATION_GERMANY", texts);
   assert.match(hansa.title, /商业同业/);
@@ -262,15 +265,27 @@ test("宗教模块展示的八项信条都有真实求值效果", () => {
   }, "生产力"), 1);
 });
 
+test("一键补齐科技和市政的前置，不改变旧存档或重复解锁", () => {
+  const original = board({ "0,0": {} });
+  const missing = { techs: ["TECH_WRITING"], civics: ["CIVIC_STATE_WORKFORCE"] };
+  const next = unlockResearch(progression, original, missing);
+  assert.ok(next.已解锁科技.has("TECH_POTTERY"));
+  assert.ok(next.已解锁市政.has("CIVIC_CODE_OF_LAWS"));
+  assert.equal(original.已解锁科技.size + original.已解锁市政.size, 0);
+  assert.deepEqual(unlockResearch(progression, next, missing), next);
+  for (const id of ["DISTRICT_CAMPUS", "DISTRICT_GOVERNMENT"])
+    assert.deepEqual(validateDistrictPlacement(R, { ...original, ...next }, {q:0,r:0}, id), []);
+});
+
 test("科技与文化节点会约束区域可用性，选择后刷新当前局面", () => {
-  assert.match(appSource, /validateDistrictPlacement/);
+  assert.match(appSource, /planDistrict\(/);
+  assert.match(readFileSync(join(root, "..", "src", "planning.ts"), "utf8"), /validateDistrictPlacement\(/);
   assert.match(appSource, /formatResearchAlert/);
   assert.match(readFileSync(join(root, "..", "web", "brush_info.ts"), "utf8"), /缺少科技：/);
   assert.match(readFileSync(join(root, "..", "web", "brush_info.ts"), "utf8"), /缺少市政：/);
   assert.match(readFileSync(join(root, "..", "src", "legality.ts"), "utf8"), /E14t/);
   assert.match(readFileSync(join(root, "..", "src", "legality.ts"), "utf8"), /E14c/);
-  assert.match(appSource, /prerequisiteClosure/);
-  assert.match(appSource, /app\.board = \{ \.\.\.app\.board, 已解锁科技: next \}/);
+  assert.match(appSource, /unlockResearch\(progression, app\.board, missing\)/);
 });
 
 test("河流以连续边界折线呈现，湖泊以整格水面显示并提供淡水", () => {
@@ -394,8 +409,8 @@ test("城市边境只画领土外缘和一条共享边，不画城市内部格�
 
 test("自由模式提供清除加成资源工具并按共享规则反馈原因", () => {
   assert.match(appSource, /kind: "清除资源"/);
-  assert.match(appSource, /resourceClearanceConstraint/);
-  assert.match(appSource, /withoutResource/);
+  assert.match(editorSource, /resourceClearanceConstraint/);
+  assert.match(editorSource, /withoutResource/);
   assert.match(appSource, /清除加成资源/);
   assert.match(appSource, /cityTerritoryOwner\(app\.board, p\)/,
     "地块信息应展示动态领土，而不是只读取区域落位时的静态所属城市");
@@ -420,7 +435,7 @@ test("所有配置中的地形与地貌都有本地 Civ VI 图标路径", () => 
 test("区域缺少科技或市政时会生成弹窗提示，并把城市中心移动放在自由模式工具中", () => {
   assert.match(appSource, /function showPlacementAlert/);
   assert.match(appSource, /formatResearchAlert/);
-  assert.match(appSource, /cityCenterPlacementConstraint/);
+  assert.match(editorSource, /cityCenterPlacementConstraint/);
   assert.match(appSource, /map-generator/);
   assert.match(page, /id="placement-alert"/);
   assert.match(appSource, /移动城市中心/);
@@ -430,12 +445,12 @@ test("放置提示使用共享合法性结果，并按错误码合并研究弹�
   const b = board({ "0,0": {} });
   const issues = validateDistrictPlacement(R, b, { q: 0, r: 0 }, "DISTRICT_CAMPUS");
   assert.equal(issues[0]?.code, "E14t");
-  assert.equal(formatLegalityIssue(issues[0]!), "学院 缺少前置科技：TECH_WRITING（E14t）");
+  assert.equal(formatLegalityIssue(issues[0]!), "学院 缺少前置科技：写作（E14t）");
   assert.deepEqual(
     formatResearchAlert(issues),
-    ["缺少科技：TECH_WRITING"],
+    ["缺少科技：写作"],
   );
-  assert.match(appSource, /validateDistrictPlacement/);
+  assert.match(appSource, /plan\?\.blocked\.get\(k\)/);
   assert.doesNotMatch(appSource, /districtPlacementConstraint\(rules/);
 });
 
@@ -443,6 +458,6 @@ test("非法挑战关卡在列表中禁用开始，并由 startLevel 防御性�
   assert.match(appSource, /lv\.可开始/);
   assert.match(appSource, /disabled/);
   assert.match(appSource, /if \(!lv \|\| !lv\.可开始\) return/);
-  assert.match(appSource, /lv\?\.可开始/);
+  assert.match(appSource, /startLevel\(row\.dataset\.lv\)/);
   assert.match(appSource, /lv\.问题/);
 });

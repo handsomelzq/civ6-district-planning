@@ -30,11 +30,7 @@ export type InfoBrush =
   | { kind: "移除" }
   | { kind: "清除资源" };
 
-/** 通用丘陵笔刷的只读地形映射；五种陆地对应游戏 Terrains 表里的丘陵变体。 */
-export function hillsTerrainId(terrain: string): string | undefined {
-  const land = /^TERRAIN_(GRASS|PLAINS|DESERT|TUNDRA|SNOW)(?:_(HILLS|MOUNTAIN))?$/.exec(terrain);
-  return land ? `TERRAIN_${land[1]}_HILLS` : undefined;
-}
+export { hillsTerrainId } from "../src/editor.ts";
 
 const yieldText = (s: string): string => {
   const parts = [...parseKv(s)];
@@ -64,7 +60,7 @@ export function brushInfo(
   };
   if (brush.kind === "城市中心") return {
     title: "移动城市中心",
-    lines: ["先在右侧选择城市，再点击地图上的目标陆地格。", "城市中心至少相隔 4 格；旧城市领土会保留为中立地块。"],
+    lines: ["先在右侧选择城市，再点击地图上的目标陆地格。", "城市中心至少相隔 4 格。移动后将重算边界，已有区域不能越界。"],
   };
   if (brush.kind === "区域") {
     const id = rules.effective(brush.id, civ);
@@ -72,7 +68,7 @@ export function brushInfo(
     const baseIds = new Set((rules.adjacency.get(brush.id) ?? []).map((r) => r.原始标识));
     const lines = (rules.adjacency.get(id) ?? []).map((r) => {
       const target = r.目标类别 === "区域" || r.目标类别 === "地形" || r.目标类别 === "地貌"
-        ? rules.name(r.目标id) : r.目标类别;
+        ? (r.目标id.endsWith("_MOUNTAIN") ? "山脉" : rules.name(r.目标id)) : r.目标类别;
       const amount = fmt(r.加成值);
       const per = r.目标类别 === "自身" ? "固定" : r.所需数量 === 1 ? "每个" : `每 ${r.所需数量} 个`;
       const special = id !== brush.id && !baseIds.has(r.原始标识) ? "特色 · " : "";
@@ -80,12 +76,12 @@ export function brushInfo(
     });
     return { title: rules.name(id), lines: [
       ...(district?.是否特色区域 ? [`替换 ${rules.name(brush.id)}`] : []),
-      ...(lines.length ? lines : ["无区域相邻加成规则"]),
+      ...(lines.length ? [...new Set(lines)] : ["无区域相邻加成规则"]),
     ] };
   }
   if (brush.kind === "世界奇观") return {
     title: brush.id ? "金字塔" : "移除奇观",
-    lines: [brush.id ? "占用一格；参与世界奇观相邻加成。当前不校验建造条件。" : "点击奇观格移除世界奇观。"],
+    lines: [brush.id ? "参与世界奇观相邻加成。检查基础占地与城市边界，未模拟奇观专属建造条件。" : "点击奇观格移除世界奇观。"],
   };
   const table = brush.kind === "地形" ? "terrains.csv" : "features.csv";
   const idColumn = brush.kind === "地形" ? "地形id" : "地貌id";

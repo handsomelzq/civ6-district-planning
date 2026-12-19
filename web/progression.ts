@@ -103,6 +103,22 @@ export function prerequisiteClosure(
   return [...seen];
 }
 
+/** 同时选择多个前置时各自补齐依赖，保留原集合，方便整步撤销。 */
+export function unlockResearch(data: ProgressionData, board: {
+  已解锁科技: ReadonlySet<string>; 已解锁市政: ReadonlySet<string>;
+}, missing: { techs: string[]; civics: string[] }) {
+  const extend = (current: ReadonlySet<string>, nodes: ReadonlyMap<string, ProgressionNode>, ids: string[]) => {
+    const next = new Set(current);
+    for (const id of ids) for (const item of prerequisiteClosure(nodes, id)) {
+      if (!nodes.has(item)) throw new Error(`研究节点不存在 ${item}`);
+      next.add(item);
+    }
+    return next;
+  };
+  return { 已解锁科技: extend(board.已解锁科技, data.techs, missing.techs),
+    已解锁市政: extend(board.已解锁市政, data.civics, missing.civics) };
+}
+
 /** 游戏时代的固定顺序。不能用时代 id 或中文名排序，否则「原子能」会跑到「古典」前面。 */
 export const ERA_ORDER = [
   "ERA_ANCIENT", "ERA_CLASSICAL", "ERA_MEDIEVAL", "ERA_RENAISSANCE",
