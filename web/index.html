@@ -610,8 +610,39 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
 @media(max-width:560px){#levellist .level-route{grid-template-columns:1fr}#levellist .route-card{min-height:88px;grid-template-columns:40px 1fr auto}#levellist .route-card em{grid-column:auto}}
 #conflict-actions{display:flex;gap:6px;flex-wrap:wrap}
 .policy-equipped button[data-policy-remove]{width:auto;min-width:24px;height:auto;padding:4px}
+#practice{margin:auto;width:min(840px,94vw);padding:24px;color:#f5ecd8;background:#0d242d;border:1px solid var(--gold);max-height:94vh;overflow:auto}
+#practice[open]{display:grid;grid-template-columns:1.5fr 1fr;align-items:center;gap:24px}
+#practice::backdrop{background:#020b10df}
+.lesson-map svg{width:100%;max-height:70vh}
+#practice h2{color:#ffe4a0;font-size:32px;margin:14px 0}
+#practice p{font-size:15px;line-height:1.8}
+#practice small,#effects,.card-preview{color:#9ee8d9}
+.lesson-actions{display:grid;gap:8px}
+.lesson-actions button,.start-practice{background:#21433e;border:1px solid #8cbead;color:#defeef;padding:11px 16px}
+.start-practice{margin-bottom:15px}
+#quick-guide button{margin-left:8px}
+#heat-view{padding:4px;font-size:12px}
+#totals .tot{flex-wrap:wrap}
+.net{font-size:11px;color:#87e7c3}
+.net:empty{display:none}
+.net.negative{color:#ffa894}
+#right>details,#effects,#inspect{margin-top:12px;padding:10px 0;border-top:1px solid var(--line);font-size:12px;line-height:1.7}
+#right>details>summary,#inspect b,#impact h5{color:var(--gold-hot);font-size:13px;cursor:pointer;margin:0 0 6px}
+#inspect button{margin-left:6px;padding:4px 8px}
+.pb.limit:not(.on){opacity:.6}
+#map .dist.chosen{stroke:#fff1b6;stroke-width:3px}
+.card-preview{display:block;font-size:12px;line-height:1.55;margin-top:6px}
+.policy-equipped.filled{padding-right:50px}
+#tree-search{background:#102630;color:#f5ead7;border:1px solid #698587;padding:6px 10px}
+.tree-node-wrap.filtered{visibility:hidden}
+.tree-canvas.filtered svg{opacity:.12}
+.progression-node.ready{border-color:#7acabb}
+.progression-node.ready .node-top b{color:#98efe1}
+#progression-hover{overflow:auto;height:104px;min-height:84px;flex-shrink:0}
+@media(max-width:650px){#practice[open]{grid-template-columns:1fr;gap:0}.lesson-map svg{max-height:40vh}}
 </style>
 
+<dialog id="practice" aria-label="选址练习"></dialog>
 <div id="home-screen">
   <div class="home-shell">
     <div class="home-topline"><span class="home-mark"><span>✦</span></span><span>六边形地图　/　城市规划</span></div>
@@ -620,6 +651,7 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
         <div class="home-kicker">CIVILIZATION VI · DISTRICT PLANNING</div>
         <h1 class="home-title">区域<em>规划台</em></h1>
         <p class="home-copy">同一座学院，隔一格山，科技能差多少？</p>
+        <button class="start-practice" data-practice>新手练习 · 山脚下的学院　→</button>
         <div class="home-actions">
           <button class="mode-card" data-enter-mode="自由"><strong>自由模式</strong><small>多城布局 · 收益对比</small></button>
           <button class="mode-card" data-enter-mode="挑战"><strong>挑战模式</strong><small>九道残局 · 挑战三星</small></button>
@@ -676,6 +708,7 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
         </div>
         <div id="site-tools" hidden>
           <button id="heat-toggle" aria-pressed="true">收益热力图</button>
+          <select id="heat-view" aria-label="热力图指标"><option>即时收益</option><option>目标贡献</option><option>邻接潜力</option></select>
           <div id="heat-key"><i></i>负值<i></i>零<i></i>较低<i></i>较高<i></i>最高</div>
           <button id="compare-sites" aria-pressed="false">候选对比</button>
         </div>
@@ -689,12 +722,12 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
       <h4>总产出 · 点击切换地图预览</h4>
       <div id="totals"></div>
       <div id="sites" hidden aria-live="polite"></div>
+      <div id="inspect" hidden></div>
       <h4>放置影响</h4>
       <div id="impact"></div>
-      <h4 style="margin-top:18px">城市</h4>
-      <div id="citytotals"></div>
-      <h4 style="margin-top:18px">加成明细</h4>
-      <div id="breakdown"></div>
+      <div id="effects" hidden></div>
+      <details id="city-section" open><summary>城市产出</summary><div id="citytotals"></div></details>
+      <details><summary>逐格加成明细</summary><div id="breakdown"></div></details>
     </section>
   </main>
 </div>
@@ -741,4 +774,4 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
 </div>
 
 <!-- 使用单文件入口，保证本地 file:// 与 GitHub Pages 都能正常执行模式按钮。 -->
-<script src="dist/app.bundle.js?v=0.8.0"></script>
+<script src="dist/app.bundle.js?v=0.9.0"></script>

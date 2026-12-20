@@ -274,7 +274,8 @@ export function renderMap(rules: Rules, b: BoardState, o: MapOpts = {}): string 
     }
     if (t.区域) {
       const did = rules.effective(t.区域, b.文明);
-      const nm = rules.name(did);
+      const nm = did === "DISTRICT_CITY_CENTER"
+        ? b.城市?.find(city=>city.id===t.所属城市)?.名称 ?? rules.name(did) : rules.name(did);
       const isCenter = did === "DISTRICT_CITY_CENTER";
       const chosen = isCenter && t.所属城市 === o.selectedCity;
       parts.push(`<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${SIZE * 0.62}" class="dist ${isCenter ? "center" : ""} ${chosen ? "chosen" : ""}"/>`);
@@ -287,7 +288,7 @@ export function renderMap(rules: Rules, b: BoardState, o: MapOpts = {}): string 
         if (nm.length > 2) parts.push(`<text x="${c.x.toFixed(1)}" y="${(c.y + 13).toFixed(1)}" class="dname2">${esc(nm.slice(2, 5))}</text>`);
       }
       if ((t.建筑?.length ?? 0) > 0) {
-        parts.push(`<text x="${c.x.toFixed(1)}" y="${(c.y + 24).toFixed(1)}" class="bcount">▪${t.建筑!.length}</text>`);
+        parts.push(`<text x="${(c.x+19).toFixed(1)}" y="${(c.y-16).toFixed(1)}" class="bcount">▪${t.建筑!.length}</text>`);
       }
     }
     const grade = o.grades?.get(k);
@@ -322,7 +323,7 @@ export function renderTotals(tree: YieldTree, 高亮?: string): string {
   return rows.map(([y, v]) =>
     `<button aria-pressed="${y === 高亮}" class="tot ${y === 高亮 ? "hi" : ""}" data-yield="${esc(y)}">
        <span class="dot" style="background:${yieldColor(y)}"></span>
-       <span class="yname">${esc(y)}</span><b>${fmt(v)}</b></button>`).join("");
+       <span class="yname">${esc(y)}</span><b>${fmt(v)}</b><small class="net"></small></button>`).join("");
 }
 
 // ── 拆解面板：按地图区块汇集区域、建筑与各产出，仅展示非零贡献 ──────

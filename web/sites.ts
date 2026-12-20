@@ -1,5 +1,37 @@
-import { type Rat, cmp, isZero, sub, ZERO, fmt, toNumber } from "../src/rational.ts";
+import { type Rat, rat, add, cmp, isZero, sub, ZERO, fmt, toNumber } from "../src/rational.ts";
 import { type planDistrict } from "../src/planning.ts";
+
+import { type Rules } from "../src/rules.ts";
+import { neighbors, key, parseKey } from "../src/hex.ts";
+
+export type HeatView = "即时收益" | "目标贡献" | "邻接潜力";
+
+/** 目标未完成时只计缺口，达标后按星级用目标合计。潜力是地理指标，不折成产出。 */
+export function projectHeat(rules: Rules, plan: Plan, view: HeatView, focus: string,
+  goals?: ReadonlyMap<string,Rat>) {
+  if (view === "即时收益" || (view === "目标贡献" && !goals?.size)) return plan.deltas(focus);
+  const out = new Map<string,Rat>();
+  const capped = goals && [...goals].some(([y,g])=>cmp(plan.before.合计.get(y) ?? ZERO,g)<0);
+  for (const [id, next] of plan.options) {
+    if (view === "邻接潜力") {
+      const empty = neighbors(parseKey(id)).filter(p=>{
+        const tile = next.board.tiles.get(key(p));
+        return tile && !tile.区域 && !tile.世界奇观 && !tile.自然奇观 && !tile.改良设施 &&
+          !tile.资源 && !tile.湖泊 && rules.buildableTerrain.has(tile.地形) &&
+          (!tile.地貌 || rules.buildableFeatures.has(tile.地貌));
+      });
+      out.set(id,rat(empty.length));
+    } else {
+      let value = ZERO;
+      for (const [y,goal] of goals!) {
+        const clip = (v:Rat) => capped && cmp(v,goal)>0 ? goal : v;
+        value = add(value,sub(clip(next.tree.合计.get(y) ?? ZERO),clip(plan.before.合计.get(y) ?? ZERO)));
+      }
+      out.set(id,value);
+    }
+  }
+  return out;
+}
 
 type Plan = ReturnType<typeof planDistrict>;
 export const siteColors = { loss: "#e87869", flat: "#566778", low: "#3c9998", high: "#55d6ae", best: "#ffc85b" };
