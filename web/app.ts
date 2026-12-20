@@ -478,6 +478,7 @@ function render() {
     grades: heatOn && preview ? heatGrades(preview) : undefined, sites: candidates,
     blocked: blockedMap(), selectedCity: app.mode === "自由" ? app.selectedCity : undefined,
   });
+  mapView.measure();
   $("totals").innerHTML = renderTotals(tree, app.focusYield);
   updateNet();
   $("inspect").innerHTML = inspector(tree);

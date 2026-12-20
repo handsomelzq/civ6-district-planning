@@ -640,6 +640,28 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
 .progression-node.ready .node-top b{color:#98efe1}
 #progression-hover{overflow:auto;height:104px;min-height:84px;flex-shrink:0}
 @media(max-width:650px){#practice[open]{grid-template-columns:1fr;gap:0}.lesson-map svg{max-height:40vh}}
+/* 战略地图：地表、沿岸、聚落、预览依次叠加 */
+.river-bank,.river-glint{fill:none;stroke-linejoin:round;stroke-linecap:round;pointer-events:none}
+.river-bank{stroke:#e5ce90;stroke-width:8;opacity:.75}
+.river-glint{stroke:#65aebd;stroke-width:1.5;opacity:.8}
+.skyline,.strand,.land-art{pointer-events:none}
+.skyline{filter:drop-shadow(0 1px 1px #14252b88)}
+#map .hex>polygon:first-child,.atlas .hex>polygon:first-child{stroke:#142a32;stroke-width:.8;stroke-opacity:.62}
+#map .hex:is(:hover,.sel)>polygon:first-child{stroke:#fff1a8;stroke-width:3;stroke-opacity:1}
+#map .dname2,.atlas .dname2,.lesson-map .dname2{font-weight:700;fill:#fff3c9;stroke-width:3.4}
+:is(#map,.lesson-map,.atlas) .terrain-icon,.atlas .feature-icon,.lesson-map .feature-icon:is([href*="JUNGLE"],[href*="FOREST"]){display:none}
+#map .pv{font-size:13px;stroke-width:3}
+#map .veil{fill:#071420;fill-opacity:.22}
+#map .hex:has(.skyline) .veil{fill-opacity:.04}
+#map.overview .brush-grain,#map.overview .bcount,#map.overview .skyline,#map.overview .dist,#map.overview .dname2{display:none}
+#map.overview .district-emblem{transform-box:fill-box;transform-origin:center;transform:translate(-13px,11px) scale(2.25)}
+#map.overview .pv{font-size:19px}
+#map.overview .hex:has(.chosen)>polygon:first-child{stroke:#ffdf85;stroke-width:4}
+#map .heat-tile{stroke-linejoin:round}
+#map{touch-action:pan-x pan-y;scrollbar-color:#a89565 #0c222a}
+#zoom-touch{display:none}
+@media(max-width:880px){#zoom-touch{display:inline-flex}.zoom-tools button{min-height:36px;min-width:36px}.zoom-tools{flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 </style>
 
 <dialog id="practice" aria-label="选址练习"></dialog>
@@ -700,6 +722,7 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
         <div class="map-strip">
           <div id="placement-summary" role="status"></div>
           <div class="zoom-tools">
+            <button id="zoom-touch" title="将每格放大到便于点选的尺寸">近看</button>
             <button id="zoom-out" aria-label="缩小地图">−</button>
             <button id="zoom-fit" title="恢复全图" aria-label="恢复全图">全图</button>
             <button id="zoom-in" aria-label="放大地图">＋</button>
@@ -774,4 +797,4 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
 </div>
 
 <!-- 使用单文件入口，保证本地 file:// 与 GitHub Pages 都能正常执行模式按钮。 -->
-<script src="dist/app.bundle.js?v=0.9.0"></script>
+<script src="dist/app.bundle.js?v=0.10.0"></script>

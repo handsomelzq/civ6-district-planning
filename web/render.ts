@@ -9,6 +9,8 @@ import { type Rules } from "../src/rules.ts";
 import { type YieldTree, type Leaf } from "../src/evaluate.ts";
 import { fmt, isZero, type Rat, cmp, sub, add, ZERO } from "../src/rational.ts";
 import { type Grade, siteColors } from "./sites.ts";
+import { neighbors } from "../src/hex.ts";
+import { skyline, shoreline } from "./relief.ts";
 import { landDetail } from "./land.ts";
 import { localIconSrc } from "./local_icons.ts";
 import { terrainArtFor, TERRAIN_ART_INSTALLED } from "./terrain_art.ts";
@@ -157,12 +159,12 @@ const territoryBorders = (
 
 // ── 地形配色。只为可读性，不承载规则 ──────────────────────────────────
 const TERRAIN_FILL: Record<string, string> = {
-  TERRAIN_GRASS: "#4a7a3c", TERRAIN_GRASS_HILLS: "#3f6a33",
-  TERRAIN_PLAINS: "#8a7a3e", TERRAIN_PLAINS_HILLS: "#776a34",
+  TERRAIN_GRASS: "#80a853", TERRAIN_GRASS_HILLS: "#79984c",
+  TERRAIN_PLAINS: "#b59a52", TERRAIN_PLAINS_HILLS: "#a38341",
   TERRAIN_DESERT: "#b8a05c", TERRAIN_DESERT_HILLS: "#a08d50",
   TERRAIN_TUNDRA: "#7d8a7a", TERRAIN_TUNDRA_HILLS: "#6b776a",
   TERRAIN_SNOW: "#d8dde0", TERRAIN_SNOW_HILLS: "#c3c9cc",
-  TERRAIN_COAST: "#3a6e94", TERRAIN_OCEAN: "#1e3f5c",
+  TERRAIN_COAST: "#287e96", TERRAIN_OCEAN: "#195076",
   TERRAIN_GRASS_MOUNTAIN: "#6b6b6b", TERRAIN_PLAINS_MOUNTAIN: "#726b5f",
   TERRAIN_DESERT_MOUNTAIN: "#8a7f68", TERRAIN_TUNDRA_MOUNTAIN: "#6e7370",
   TERRAIN_SNOW_MOUNTAIN: "#9aa0a3",
@@ -218,7 +220,7 @@ export function renderMap(rules: Rules, b: BoardState, o: MapOpts = {}): string 
   const territoryOwners = cityTerritoryOwners(b);
   const borders = territoryBorders(b, territoryOwners).join("");
   const rivers = riverEdges(b).map((points) =>
-    `<polyline points="${points}" class="river-edge"/>`).join("");
+    `<polyline points="${points}" class="river-bank"/><polyline points="${points}" class="river-edge"/><polyline points="${points}" class="river-glint"/>`).join("");
   for (const p of coords.sort((a, z) => a.r - z.r || a.q - z.q)) {
     const k = key(p);
     const t = b.tiles.get(k)!;
@@ -250,6 +252,10 @@ export function renderMap(rules: Rules, b: BoardState, o: MapOpts = {}): string 
     }
     if (t.湖泊 && !art) parts.push(`<polygon points="${hexPoints(c.x, c.y)}" class="lake-surface"/>`);
     if (!art) parts.push(landDetail(t, c.x, c.y));
+    if (!art) {
+      const edges = shoreline(t,p,b.tiles);
+      if (edges) parts.push(`<g transform="translate(${c.x} ${c.y})">${edges}</g>`);
+    }
     const terrainIcon = localIconSrc(t.地形);
     if (terrainIcon && !art) {
       parts.push(`<image class="terrain-icon" href="${terrainIcon}" aria-label="${esc(rules.name(t.地形))}" x="${(c.x - 24).toFixed(1)}" y="${(c.y + 6).toFixed(1)}" width="16" height="16"/>`);
@@ -278,17 +284,19 @@ export function renderMap(rules: Rules, b: BoardState, o: MapOpts = {}): string 
         ? b.城市?.find(city=>city.id===t.所属城市)?.名称 ?? rules.name(did) : rules.name(did);
       const isCenter = did === "DISTRICT_CITY_CENTER";
       const chosen = isCenter && t.所属城市 === o.selectedCity;
-      parts.push(`<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${SIZE * 0.62}" class="dist ${isCenter ? "center" : ""} ${chosen ? "chosen" : ""}"/>`);
+      const density = neighbors(p).filter(n=>b.tiles.get(key(n))?.区域).length;
+      parts.push(`<g transform="translate(${c.x} ${c.y})">${skyline(did,t.区域,t.建筑?.length ?? 0,density)}</g>`);
+      parts.push(`<circle cx="${(c.x+13).toFixed(1)}" cy="${(c.y-11).toFixed(1)}" r="9" class="dist ${isCenter ? "center" : ""} ${chosen ? "chosen" : ""}"/>`);
       const districtIcon = localIconSrc(did);
       if (districtIcon) {
-        parts.push(`<image href="${districtIcon}" x="${(c.x - 17).toFixed(1)}" y="${(c.y - 19).toFixed(1)}" width="34" height="34"/>`);
+        parts.push(`<image href="${districtIcon}" class="district-emblem" x="${(c.x+5).toFixed(1)}" y="${(c.y-19).toFixed(1)}" width="16" height="16"/>`);
         parts.push(`<text x="${c.x.toFixed(1)}" y="${(c.y + 20).toFixed(1)}" class="dname2">${esc(nm.slice(0, 5))}</text>`);
       } else {
         parts.push(`<text x="${c.x.toFixed(1)}" y="${(c.y + 1).toFixed(1)}" class="dname">${esc(nm.slice(0, 2))}</text>`);
         if (nm.length > 2) parts.push(`<text x="${c.x.toFixed(1)}" y="${(c.y + 13).toFixed(1)}" class="dname2">${esc(nm.slice(2, 5))}</text>`);
       }
       if ((t.建筑?.length ?? 0) > 0) {
-        parts.push(`<text x="${(c.x+19).toFixed(1)}" y="${(c.y-16).toFixed(1)}" class="bcount">▪${t.建筑!.length}</text>`);
+        parts.push(`<text x="${(c.x-16).toFixed(1)}" y="${(c.y-16).toFixed(1)}" class="bcount">▪${t.建筑!.length}</text>`);
       }
     }
     const grade = o.grades?.get(k);
@@ -296,7 +304,7 @@ export function renderMap(rules: Rules, b: BoardState, o: MapOpts = {}): string 
     if (grade || marker >= 0) {
       const color = grade ? siteColors[grade] : "none";
       const edge = marker === 0 ? "#fff3bd" : marker === 1 ? "#a4f5ff" : color;
-      parts.push(`<polygon class="heat-tile" points="${hexPoints(c.x,c.y)}" fill="${color}" fill-opacity="${grade === "flat" ? .45 : .74}" style="stroke:${edge};stroke-width:${marker >= 0 ? 4 : 1.8}"/>`);
+      parts.push(`<polygon class="heat-tile" points="${hexPoints(c.x,c.y)}" fill="${color}" fill-opacity="${grade === "flat" ? .16 : .34}" style="stroke:${edge};stroke-width:${marker >= 0 ? 4 : grade === "best" ? 3.4 : 1.6}"/>`);
     }
     if (marker >= 0) {
       parts.push(`<g class="site-pin" transform="translate(${c.x},${c.y - 19})"><circle r="10" fill="${marker ? "#a4f5ff" : "#fff3bd"}"/><text y="4.5">${marker ? "B" : "A"}</text></g>`);
