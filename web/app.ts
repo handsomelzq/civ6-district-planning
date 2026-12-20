@@ -9,6 +9,7 @@ import { BUILD_INFO } from "./build.gen.js";
 import { PlanWorkspace } from "./workspace.ts";
 import { MAX_PLAN_LENGTH } from "./plan_files.ts";
 import { parseCsv } from "../src/csv.ts";
+import { scenarioLevels } from "./scenarios.ts";
 import { startPractice } from "./training.ts";
 import { projectHeat, type HeatView, heatGrades, toggleSite, sitePanel } from "./sites.ts";
 import { planDistrict } from "../src/planning.ts";
@@ -53,6 +54,10 @@ import {
 
 const rules = new Rules(TABLE_TEXTS as never);
 const { levels, problems } = loadLevels(rules, LEVEL_TEXTS as never);
+for (const level of scenarioLevels(rules)) {
+  levels.push(level);
+  problems.push(...level.问题.map(message=>level.关卡id+" · "+message));
+}
 const progression: ProgressionData = loadProgression({
   tech_tree: TABLE_TEXTS["tech_tree.csv"],
   civic_tree: TABLE_TEXTS["civic_tree.csv"],
@@ -357,6 +362,11 @@ function onClick(p: Axial, confirmSite = false) {
     app.board = next;
   }
   app.selected = p;
+  if (app.level?.限定区域 && b.kind==="区域") {
+    const available = app.level.限定区域.filter(id=>planDistrict(rules,app.board,id,{
+      mode:"挑战",challengeBudgetRemaining:remainingBudget()}).options.size);
+    if (available.length && !available.includes(b.id)) app.brush = {kind:"区域",id:available[0]};
+  }
   if (app.level?.约束类型 === "迁址") {
     const id = [...relocations(app.level,app.board).keys()][0];
     if (id) app.brush = {kind:"区域",id};
@@ -483,12 +493,12 @@ function render() {
   updateNet();
   $("inspect").innerHTML = inspector(tree);
   $("inspect").hidden = !$("inspect").innerHTML;
-  $("city-section").hidden = app.mode !== "自由";
+  $("city-section").hidden = !app.board.城市?.length;
   const activeEffects = [...progression.policies.filter(p=>app.board.已装配政策.has(p.id)),
     ...progression.beliefs.filter(b=>app.board.已选宗教信条?.has(b.id))];
   $("effects").hidden = !activeEffects.length;
   $("effects").textContent = "已选择 · "+activeEffects.map(e=>e.name).join("、");
-  $("citytotals").innerHTML = app.mode === "自由" ? cityTotals(tree) : "";
+  $("citytotals").innerHTML = cityTotals(tree);
   $("breakdown").innerHTML = renderBreakdown(tree, undefined, app.showDebug);
   $("tileinfo").innerHTML = tileInfo();
   $("impact").innerHTML = impactHtml();
@@ -595,7 +605,7 @@ function modeBar(tree: YieldTree): string {
       <span class="chip">目标合计 ${fmt(score)} · ${tier}</span>
       <span class="chip">${esc(rules.name(lv.文明))}</span>
       <span class="chip">剩余配额 <b>${left}</b> / ${lv.约束值}</span>
-    </div>${bars}${lv.约束类型 === "迁址" ? "保留书院和市政广场，选择邻区再点空地迁址。" : app.settled ? "" : removalButton({ kind: "移除" }, "移除区域")}${settleHtml(tree)}`;
+    </div>${bars}${lv.说明 && !app.settled ? `<p class="brief">${esc(lv.说明)}</p>` : ""}${lv.约束类型 === "迁址" ? "保留书院和市政广场，选择邻区再点空地迁址。" : app.settled ? "" : removalButton({ kind: "移除" }, "移除区域")}${settleHtml(tree)}`;
 }
 
 function cityTotals(tree: YieldTree): string {
@@ -603,6 +613,7 @@ function cityTotals(tree: YieldTree): string {
     const ys = tree.城市合计.get(c.id) ?? new Map();
     const values = [...ys].filter(([, n]) => !isZero(n))
       .map(([y, n]) => `${esc(y)} ${fmt(n)}`).join(" · ") || "暂无区域产出";
+    if (app.level) return `<div class="citysum"><b>${esc(c.名称)}</b><span>${values}</span></div>`;
     return `<button class="citysum ${app.selectedCity === c.id ? "active" : ""}" data-city="${esc(c.id)}">
       <b>${esc(c.名称)}</b><span>${values}</span></button>`;
   }).join("");
@@ -651,6 +662,7 @@ function settleHtml(tree: YieldTree): string {
 
 function availableTools() {
   if (!app.level) return PALETTE;
+  if (app.level.限定区域) return app.level.限定区域;
   if (app.level.约束类型 === "迁址") return [...relocations(app.level,app.board).keys()];
   return PALETTE.filter(id => {
     const district = rules.districts.get(rules.effective(id,app.board.文明));
@@ -679,7 +691,9 @@ function paletteHtml(): string {
     const rule = rules.districts.get(eff)!;
     const copies = [...app.board.tiles.values()].filter(t=>t.区域===d);
     const reason = app.level?.约束类型==="迁址" ? "" : copies.length>=rule.每玩家上限 ? "全局已满" :
-      copies.filter(t=>app.level || t.所属城市===app.selectedCity).length>=rule.每城上限 ? "本城已建" : "";
+      app.level && app.board.城市?.length ?
+        (app.board.城市.every(c=>copies.filter(t=>t.所属城市===c.id).length>=rule.每城上限) ? "两城已建" : "") :
+        copies.filter(t=>app.level || t.所属城市===app.selectedCity).length>=rule.每城上限 ? "本城已建" : "";
     return btn({ kind: "区域", id: d }, nm, reason || (eff !== d ? "替换 "+rules.name(d) : ""), !!reason);
   }).join("");
   let html = `<div class="pgroup"><h4>${app.level?.约束类型==="迁址" ? "选择迁出区域" : "放置区域"}</h4><div class="prow">${districts}</div></div>`;
@@ -717,7 +731,7 @@ function levelListHtml(): string {
     const cards = chapter.ids.map(id => {
       const lv = levels.find(l => l.关卡id === id);
       if (!lv) return "";
-      const icon = lv.文明 === "CIVILIZATION_KOREA" ? "DISTRICT_SEOWON" :
+      const icon = lv.限定区域 ? rules.effective(lv.限定区域[0],lv.文明) : lv.文明 === "CIVILIZATION_KOREA" ? "DISTRICT_SEOWON" :
         lv.目标.size > 1 ? "DISTRICT_HOLY_SITE" : i === 1 ? "DISTRICT_GOVERNMENT" : "DISTRICT_CAMPUS";
       const stars = bestStars.get(id) ?? 0;
       return `<button class="play route-card" data-lv="${id}" ${lv.可开始 ? "" : "disabled"}>
@@ -728,14 +742,14 @@ function levelListHtml(): string {
     }).join("");
     return `<div class="chapter"><h3>0${i+1}　${chapter.title}</h3>${cards}</div>`;
   }).join("");
-  return `${warn}<div class="journey"><div><small>CHALLENGES　/　09</small><h2>规划挑战</h2></div>
+  return `${warn}<div class="journey"><div><small>CHALLENGES　/　${levels.length}</small><h2>规划挑战</h2></div>
     <span>已通过 ${bestStars.size} / ${levels.length}　 ★ ${[...bestStars.values()].reduce((a,b) => a+b,0)} / ${levels.length*3}</span></div>
     <div class="level-route">${chapters}</div>
     <button id="export-playtest">导出本次窗口试玩记录</button><details><summary>全部关卡与设计指标</summary><table class="lvlist"><thead><tr>
     <th>关卡</th><th>名称</th><th>类别</th><th>母题</th><th>文明</th>
     <th>目标</th><th>约束</th><th>基线</th><th></th></tr></thead><tbody>${rows}</tbody></table>
     <p class="hint">「贪心基线」是每步选当前收益最高能达到的上限。<b>普通关的基线严格低于目标值</b>——
-    这是关卡有规划含量的可计算定义（关卡设计 §1）。教学关与对照关各有自己的判据。</p></details>`;
+    这是关卡有规划含量的可计算定义（关卡设计 §1）。教学关、对照关和专题关另按机制与星级可达性验收。</p></details>`;
 }
 
 let inherited: Level | undefined;

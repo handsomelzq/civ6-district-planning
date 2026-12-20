@@ -1,4 +1,4 @@
-import { type BoardState, withDistrict } from "./board.ts";
+import { type BoardState, cityTerritoryOwner, withDistrict } from "./board.ts";
 import { compareYields } from "./compare.ts";
 import { evaluate, total, type YieldTree } from "./evaluate.ts";
 import { parseKey } from "./hex.ts";
@@ -23,14 +23,17 @@ export function planDistrict(rules: Rules, board: BoardState, district: string, 
   const options = new Map<string, { board: BoardState; tree: YieldTree }>();
   for (const id of board.tiles.keys()) {
     const position = parseKey(id);
-    const issues = validateDistrictPlacement(rules, base, position, district, context);
+    const city = context.mode==="挑战" && base.城市?.length ? cityTerritoryOwner(base,position) : context.selectedCityId;
+    const issues = validateDistrictPlacement(rules, base, position, district, {...context, selectedCityId:city});
+    if (context.mode==="挑战" && base.城市?.length && !city)
+      issues.unshift({code:"E16b",layer:"城市",severity:"错误",message:"只能在城市领土内规划",position});
     if (id === origin || reserved?.has(id)) issues.unshift({ code:"MOVE",layer:"模式",severity:"错误",
       message:"请选择新的空地",position });
     if (issues.length) {
       blocked.set(id, issues);
       continue;
     }
-    let next = withDistrict(base, position, district, rules.removedByDistrict, source?.所属城市 ?? context.selectedCityId);
+    let next = withDistrict(base, position, district, rules.removedByDistrict, source?.所属城市 ?? city);
     if (origin) {
       if (source?.建筑) {
         const tiles = new Map(next.tiles);

@@ -9,12 +9,14 @@ import { cmp, sub, ZERO, fmt } from "../src/rational.ts";
 import { type Level, meetsGoal, starsOf, scoreOf } from "./levels.ts";
 
 export const FEATURED_LEVELS = ["L-01", "L-05", "L-08", "L-09", "L-07"];
-/** 教学、协同、对照、综合。只改变推荐顺序，九关始终可任选。 */
+/** 教学、协同、对照、综合。只改变推荐顺序，所有关卡可任选。 */
 export const CHAPTERS = [
   { title: "读懂相邻", ids: ["L-01", "L-02", "L-03"] },
   { title: "规划组团", ids: ["L-05", "L-06"] },
   { title: "同图换文明", ids: ["L-08", "L-09"] },
   { title: "平衡双目标", ids: ["L-07", "L-10"] },
+  { title: "产业与密度", ids:["L-11","L-12"] },
+  { title: "信仰与都市圈", ids:["L-13","L-14"] },
 ];
 const progressKey = "district-planning-stars-v2";
 export function readStars(storage: Pick<Storage, "getItem">) {
@@ -37,6 +39,10 @@ export function saveStars(storage: Pick<Storage, "setItem">, best: Map<string, n
 }
 
 export const LESSONS: Record<string, { title: string; hints: string[]; review: string }> = {
+  "L-11": {title:"钢铁走廊", hints:["矿藏越密的地方不一定越适合最终选址。","先找水渠能同时接触市中心和山峰的位置。","在东侧两处矿藏旁预留工会，水渠与商业中心各占它的一格邻位。"],review:"专属加成和普通邻区叠加。商业中心与水渠各给工会 2.5 生产力，矿藏另计。"},
+  "L-12": {title:"城下町", hints:["三项产出要分别达标。","让三个区域互为邻居，同时把剧院和商业中心放在市中心旁。","把学院留在西北山脚，与另外两个区域组成三角形。"],review:"日本每个普通邻区贡献 1 点。紧凑三角能同时提高三个区域的收益。"},
+  "L-13": {title:"北境工坊", hints:["观察冻土环绕的空地，职业道德会复制拉夫拉的信仰相邻。","靠近冻土建拉夫拉，给学院留出山脚。","市政广场要同时贴着两个区域，学院还要兼顾市中心。"],review:"经文翻倍信仰相邻后，职业道德再将其计入生产力。三星布局还要兼顾学院收益。"},
+  "L-14": {title:"双港共建", hints:["查看领土归属，两城可各放同一种区域。","让两城的工会彼此相邻，并共享商业中心。","先把两座工会排在边界中央，再在两侧共同邻格放商业中心。"],review:"土地归各城，相邻跨城结算。两座工会可以共享两座商业中心。"},
   "L-01": { title: "读地形", hints: ["先找山脉，再比较邻山数量。", "学院的山脉收益可以叠加。", "用候选对比找出学院收益更高的一格，再让圣地与它相邻。"], review: "地形提供起点收益；放置前先读懂来源，而不只看合计。" },
   "L-02": { title: "相邻成群", hints: ["留意能连成一片的空格。","每个邻区都能给学院带来半点科技。","让学院同时贴近市中心、圣地与商业中心。"], review: "小额加成能累积。留给邻区的空间会影响学院的最终收益。" },
   "L-03": { title: "布局枢纽", hints: ["学院和圣地已建成，只能放一座市政广场。","市政广场可以同时触发两种相邻规则。","在两者的共同邻格放市政广场，为两边各加 1.5。"], review: "市政广场的专属加成和普通邻区加成可以叠加。" },
@@ -78,7 +84,9 @@ export function challengeStatus(rules: Rules, level: Level, board: BoardState, p
   const remaining = challengeRemaining(level, board);
   const totals = evaluate(rules, board).合计;
   const passed = meetsGoal(level, totals), stars = starsOf(level, totals);
-  const canPlace = level.约束类型 === "迁址" ? [...relocations(level,board).keys()].some(d => relocationPlan(rules,level,board,d)?.options.size) : remaining > 0 && [...board.tiles.keys()].some(k => palette.some(d =>
+  const canPlace = level.限定区域 ? remaining>0 && level.限定区域.some(d=>
+    planDistrict(rules,board,d,{mode:"挑战",challengeBudgetRemaining:remaining}).options.size>0) :
+    level.约束类型 === "迁址" ? [...relocations(level,board).keys()].some(d => relocationPlan(rules,level,board,d)?.options.size) : remaining > 0 && [...board.tiles.keys()].some(k => palette.some(d =>
     validateDistrictPlacement(rules, board, parseKey(k), d,
       { mode: "挑战", challengeBudgetRemaining: remaining }).length === 0));
   return { remaining, passed, stars, canPlace,

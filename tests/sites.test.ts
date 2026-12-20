@@ -57,11 +57,11 @@ test("公开地图只给合法格着色，关闭热力图仍可见标记", () =>
   assert.equal(render(false).match(/class="site-pin"/g)?.length, 2);
 });
 
-test("四章覆盖全部关卡，每关三档提示，按预览合法落位可到三星", () => {
+test("原四章覆盖 CSV 关卡，每关三档提示，按预览合法落位可到三星", () => {
   const { levels } = loadLevels(R, Object.fromEntries(["levels.csv", "level_tiles.csv"].map(f =>
     [f, readFileSync(new URL("../配置表/" + f, import.meta.url), "utf8")])));
-  const route = CHAPTERS.flatMap(c => c.ids);
-  assert.equal(CHAPTERS.length, 4);
+  const route = CHAPTERS.slice(0,4).flatMap(c => c.ids);
+  assert.equal(CHAPTERS.length, 6);
   assert.deepEqual([...route].sort(), levels.map(l => l.关卡id).sort());
   const oracle = JSON.parse(readFileSync(new URL("fixtures/levels_oracle.json",import.meta.url), "utf8"));
   for (const level of levels) {

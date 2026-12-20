@@ -13,6 +13,8 @@ import { validateBoard } from "../src/legality.ts";
 import { type Rat, parseRat, cmp, fmt, ZERO, add } from "../src/rational.ts";
 
 export type Level = {
+  readonly 限定区域?: readonly string[];
+  readonly 说明?: string;
   readonly 关卡id: string;
   readonly 名称: string;
   readonly 文明: string;

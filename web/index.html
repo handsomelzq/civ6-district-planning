@@ -662,6 +662,9 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
 #zoom-touch{display:none}
 @media(max-width:880px){#zoom-touch{display:inline-flex}.zoom-tools button{min-height:36px;min-width:36px}.zoom-tools{flex-wrap:wrap}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+#modebar .brief{margin:2px 0 4px;color:#d2e4df;font-size:13px;line-height:1.5}
+#levellist .route-card{min-height:111px}
+@media(min-width:1001px){#levellist .level-route{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style>
 
 <dialog id="practice" aria-label="选址练习"></dialog>
@@ -676,7 +679,7 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
         <button class="start-practice" data-practice>新手练习 · 山脚下的学院　→</button>
         <div class="home-actions">
           <button class="mode-card" data-enter-mode="自由"><strong>自由模式</strong><small>多城布局 · 收益对比</small></button>
-          <button class="mode-card" data-enter-mode="挑战"><strong>挑战模式</strong><small>九道残局 · 挑战三星</small></button>
+          <button class="mode-card" data-enter-mode="挑战"><strong>挑战模式</strong><small>十三道残局 · 挑战三星</small></button>
         </div>
       </div>
       <div class="atlas" aria-hidden="true"><div id="home-map"></div><i>N</i></div>
@@ -797,4 +800,4 @@ g.hex.sel .hex-outline{stroke:#fff0b5;stroke-width:3}
 </div>
 
 <!-- 使用单文件入口，保证本地 file:// 与 GitHub Pages 都能正常执行模式按钮。 -->
-<script src="dist/app.bundle.js?v=0.10.0"></script>
+<script src="dist/app.bundle.js?v=0.11.0"></script>
