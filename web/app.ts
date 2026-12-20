@@ -9,6 +9,8 @@ import { BUILD_INFO } from "./build.gen.js";
 import { PlanWorkspace } from "./workspace.ts";
 import { MAX_PLAN_LENGTH } from "./plan_files.ts";
 import { parseCsv } from "../src/csv.ts";
+import { HistoryBook, referenceBoard, customLevel } from "./replay.ts";
+import { readSeed, seedHash } from "./seed.ts";
 import { scenarioLevels } from "./scenarios.ts";
 import { startPractice } from "./training.ts";
 import { projectHeat, type HeatView, heatGrades, toggleSite, sitePanel } from "./sites.ts";
@@ -142,21 +144,24 @@ let guideOpen = false;
 let hintCount = 0;
 let runStarted = 0;
 let runRecorded = false;
+let attempt = 0;
 let runMoves = 0;
 let runUndos = 0;
 const playRecords: object[] = [];
 const starStorage = { getItem: (key: string) => localStorage.getItem(key),
   setItem: (key: string, value: string) => localStorage.setItem(key, value) };
+const historyBook = new HistoryBook(starStorage,rules,{
+  techs:new Set(progression.techs.keys()),civics:new Set(progression.civics.keys())});
 const bestStars = readStars(starStorage);
 let starWarning: string | undefined;
 const route = CHAPTERS.flatMap(group => group.ids);
 function recordRun(result: string) {
   if (!app.level || runRecorded) return;
   runRecorded = true;
-  playRecords.push(playtestRecord(rules, app.level, app.board, {
+  playRecords.push({attempt,...playtestRecord(rules, app.level, app.board, {
     seconds: Math.max(0, Math.round((Date.now() - runStarted) / 1000)),
     hints: hintCount, undos: runUndos, moves: runMoves, result, build: BUILD_INFO.revision,
-  }));
+  })});
   if (playRecords.length > 100) playRecords.shift();
 }
 
@@ -371,7 +376,7 @@ function onClick(p: Axial, confirmSite = false) {
     const id = [...relocations(app.level,app.board).keys()][0];
     if (id) app.brush = {kind:"区域",id};
   }
-  if (app.mode === "挑战") runMoves++;
+  if (app.mode === "挑战") { runMoves++; runRecorded=false; }
   checkSettlement();
   render();
 }
@@ -503,7 +508,8 @@ function render() {
   $("tileinfo").innerHTML = tileInfo();
   $("impact").innerHTML = impactHtml();
   renderTools(preview);
-  if (app.settled && app.level) {
+  if (app.settled && app.level && !runRecorded && app.level.关卡id!=="CUSTOM") {
+    starWarning=historyBook.save(app.level,app.board);
     const id = app.level.关卡id;
     starWarning = saveStars(starStorage, bestStars, id, starsOf(app.level, tree.合计)) ?? starWarning;
   }
@@ -524,7 +530,10 @@ function render() {
     freeState = captureMapState(app); workspace.update(freeState);
     $("save-status").textContent = workspace.status;
   } else $("save-status").textContent = "挑战不覆盖自由局面 · 试玩记录仅在本次窗口";
-  if (app.settled) recordRun(app.settled);
+  if (app.settled) {
+    if (!runRecorded) $("modebar").querySelector(".stitle")?.scrollIntoView({block:"nearest"});
+    recordRun(app.settled);
+  }
   wire();
 }
 
@@ -633,7 +642,7 @@ function settleHtml(tree: YieldTree): string {
   const lv = app.level!;
   const stars = starsOf(lv, tree.合计);
   const s = scoreOf(lv, tree.合计);
-  const next = route[route.indexOf(lv.关卡id)+1];
+  const next = lv.关卡id==='CUSTOM' ? undefined : route[route.indexOf(lv.关卡id)+1];
   const review = challengeReview(rules, lv, app.board);
   const comparison = compareBoards(rules, lv.初始局面, app.board);
   const reason = challengeStatus(rules, lv, app.board, PALETTE).reason;
@@ -656,7 +665,8 @@ function settleHtml(tree: YieldTree): string {
     <div class="lvfoot">
       ${stars && next ? `<button id="next-level" data-next="${next}">下一关 · ${esc(LESSONS[next].title)} →</button>` : ""}
       <button id="continue-level">继续调整</button><button id="retry">重试</button>
-      <button id="export-playtest">导出试玩记录</button>
+      ${stars && lv.关卡id!=="CUSTOM" ? '<button data-review="'+lv.关卡id+'">复盘与三星对照</button>' : ""}
+      <button id="export-playtest">反馈与导出</button>
       <button id="tolist">返回关卡表</button></div></div>`;
 }
 
@@ -692,7 +702,7 @@ function paletteHtml(): string {
     const copies = [...app.board.tiles.values()].filter(t=>t.区域===d);
     const reason = app.level?.约束类型==="迁址" ? "" : copies.length>=rule.每玩家上限 ? "全局已满" :
       app.level && app.board.城市?.length ?
-        (app.board.城市.every(c=>copies.filter(t=>t.所属城市===c.id).length>=rule.每城上限) ? "两城已建" : "") :
+        (app.board.城市.every(c=>copies.filter(t=>t.所属城市===c.id).length>=rule.每城上限) ? "各城已建" : "") :
         copies.filter(t=>app.level || t.所属城市===app.selectedCity).length>=rule.每城上限 ? "本城已建" : "";
     return btn({ kind: "区域", id: d }, nm, reason || (eff !== d ? "替换 "+rules.name(d) : ""), !!reason);
   }).join("");
@@ -708,6 +718,33 @@ function paletteHtml(): string {
     html += `<div class="pgroup"><h4>世界奇观</h4><div class="prow">${btn({ kind: "世界奇观", id: "BUILDING_PYRAMIDS" }, "金字塔")}</div></div>`;
   }
   return `<div class="palette-items">${html}</div><div id="brushinfo" class="brush-info" aria-live="polite"></div>`;
+}
+
+function openReview(lv:Level, which:"best"|"last", reveal=false) {
+  const pair=historyBook.get(lv);
+  if (!pair) return;
+  const board=pair[which];
+  const ref=reveal ? referenceBoard(rules,lv) : undefined;
+  const dialog=$("review") as HTMLDialogElement;
+  const panel=(title:string,b:BoardState)=>{
+    const totals=evaluate(rules,b).合计;
+    const summary=[...lv.目标.keys()].map(y=>esc(y)+" "+fmt(totals.get(y)??ZERO)).join(" · ");
+    return `<section><h3>${title}　${"★".repeat(starsOf(lv,totals))}</h3><b>${summary}</b>
+      ${renderMap(rules,b,{terrainArt:false})}</section>`;
+  };
+  const diff=ref && compareBoards(rules,board,ref);
+  dialog.innerHTML=`<form method="dialog"><button>关闭</button></form>
+    <h2>${esc(lv.关卡id)}　${esc(lv.名称)}</h2>
+    <div class="lvfoot"><button id="review-toggle">查看${which==="best"?"上次通关":"历史最佳"}</button>
+    <button id="review-reference">${reveal?"收起参考":"对照一种三星方案"}</button></div>
+    <div class="review-pair">${panel(which==="best"?"历史最佳":"上次通关",board)}${ref?panel("三星参考",ref):""}</div>
+    ${diff ? `<h3>参考方案相对你的变化 · ${deltaText(diff.delta)}</h3>
+    <p>${esc(LESSONS[lv.关卡id].review)}</p>
+    ${diff.cities.length>1?diff.cities.map(c=>esc(c.name)+" "+deltaText(c.delta)).join("　"):""}
+    ${diff.changes.length?`<details><summary>逐格查看变化（你的布局 → 参考）</summary>${changesHtml(diff)}</details>`:"<p>两套方案的各项贡献相同。</p>"}`:""}`;
+  $("review-toggle").onclick=()=>openReview(lv,which==="best"?"last":"best",reveal);
+  $("review-reference").onclick=()=>openReview(lv,which,!reveal);
+  if(!dialog.open)dialog.showModal();
 }
 
 function levelListHtml(): string {
@@ -738,14 +775,14 @@ function levelListHtml(): string {
         <img src="${localIconSrc(icon)}" alt="">
         <div><small>${id} · ${lv.约束值} 次${lv.约束类型==="迁址"?"迁址":"放置"}</small><b>${esc(LESSONS[id].title)}</b><span>${esc(goalText(lv))}</span></div>
         <em aria-label="最佳 ${stars} 星">${"★".repeat(stars)}<i>${"☆".repeat(3-stars)}</i></em>
-      </button>`;
+      </button>${stars && historyBook.get(lv)?`<button class="revisit" data-review="${id}">回看最佳与上次通关</button>`:""}`;
     }).join("");
     return `<div class="chapter"><h3>0${i+1}　${chapter.title}</h3>${cards}</div>`;
   }).join("");
   return `${warn}<div class="journey"><div><small>CHALLENGES　/　${levels.length}</small><h2>规划挑战</h2></div>
     <span>已通过 ${bestStars.size} / ${levels.length}　 ★ ${[...bestStars.values()].reduce((a,b) => a+b,0)} / ${levels.length*3}</span></div>
     <div class="level-route">${chapters}</div>
-    <button id="export-playtest">导出本次窗口试玩记录</button><details><summary>全部关卡与设计指标</summary><table class="lvlist"><thead><tr>
+    <button id="export-playtest">试玩反馈与记录导出</button><details><summary>全部关卡与设计指标</summary><table class="lvlist"><thead><tr>
     <th>关卡</th><th>名称</th><th>类别</th><th>母题</th><th>文明</th>
     <th>目标</th><th>约束</th><th>基线</th><th></th></tr></thead><tbody>${rows}</tbody></table>
     <p class="hint">「贪心基线」是每步选当前收益最高能达到的上限。<b>普通关的基线严格低于目标值</b>——
@@ -753,8 +790,8 @@ function levelListHtml(): string {
 }
 
 let inherited: Level | undefined;
-function startLevel(id: string) {
-  const lv = levels.find((l) => l.关卡id === id);
+function startLevel(id: string, custom?:Level) {
+  const lv = custom ?? levels.find((l) => l.关卡id === id);
   if (!lv || !lv.可开始) return;
   clearIntent(); heatView = "目标贡献";
   recordRun("重试或切换关卡");
@@ -770,6 +807,7 @@ function startLevel(id: string) {
   app.board = app.level.初始局面;
   app.undo = [];
   app.settled = undefined;
+  attempt++; starWarning = undefined;
   hintCount = 0; runStarted = Date.now(); runRecorded = false; runMoves = 0; runUndos = 0;
   app.selected = app.hovered = undefined;
   mapView.reset();
@@ -1102,6 +1140,7 @@ function openMapGenerator(): void {
 
 function leaveApp() {
   if (app.mode === "挑战") { recordRun("返回入口"); setMode("自由"); }
+  if (location.hash.startsWith("#level=") || location.hash.startsWith("#map=")) history.replaceState(null,"",location.pathname+location.search);
   closePlans();
   $("settings-modal").hidden = true;
   $("map-generator-modal").hidden = true;
@@ -1181,7 +1220,32 @@ function renderPlans() {
       <button id="compare-plans" ${workspace.saved.A && workspace.saved.B ? "" : "disabled"}>比较 A → B</button></div>
     <small>完整保存地图、城市、区域、建筑、研究、政策、宗教和生成模板。撤销历史不导出；A/B 不随自动保存改变。</small>
     ${planPending ? `<div class="plan-confirm" role="alert"><p>${esc(planQuestion)}</p><button id="plan-confirm">确认</button><button id="plan-cancel">取消</button></div>` : ""}
+    <details><summary>用当前布局创建挑战</summary>
+      <p>保留城市、地形、研究和带建筑的区域，使用原有区域类型和总配额，重建所选产出。自由方案保留。</p>
+      <select aria-label="挑战目标" id="custom-goal">${["科技","信仰","生产力","文化","金币","粮食"].map(y=>"<option>"+y+"</option>").join("")}</select>
+      <button id="make-challenge">开始自定义挑战</button><p role="status" id="custom-error"></p></details>
+    <details><summary>分享地图种子</summary>${app.mapReport?
+      '<p>分享随机生成的原始地形与城市。后续编辑、文明和研究请通过 JSON 分享。</p><input readonly aria-label="地图链接" id="share-link"> <button id="copy-seed">复制链接</button>':
+      "<p>先用随机地图生成器生成一张地图。</p>"}</details>
     <div id="plan-comparison"></div>`;
+  const share=$("copy-seed");
+  if (share && app.mapReport) {
+    const url=$("share-link") as HTMLInputElement;
+    url.value="https://handsomelzq.github.io/civ6-district-planning/"+seedHash(app.mapReport);
+    share.onclick=async()=>{
+      try { await navigator.clipboard.writeText(url.value); share.textContent="已复制"; }
+      catch { url.select(); share.textContent="链接已选中，请手动复制"; }
+    };
+  }
+  const goal=$("custom-goal") as HTMLSelectElement;
+  if ([...goal.options].some(o=>o.value===app.focusYield)) goal.value=app.focusYield;
+  $("make-challenge").onclick=()=>{
+    try {
+      const lv=customLevel(rules,app.board,goal.value);
+      closePlans(); setMode("挑战"); startLevel(lv.关卡id,lv);
+    } catch (error) { $("custom-error").textContent=(error as Error).message; }
+  };
+
   const confirm = (question: string, action: () => void) => { planQuestion = question; planPending = action; renderPlans(); $("plan-cancel").focus(); };
   document.querySelectorAll<HTMLElement>("[data-save-plan]").forEach(b => b.onclick = () => {
     const id = b.dataset.savePlan as "A" | "B";
@@ -1283,8 +1347,14 @@ function wire() {
   const resume = document.getElementById("continue-level");
   if (resume) resume.onclick = () => { app.settled = undefined; render(); };
   const exportPlay = document.getElementById("export-playtest");
-  if (exportPlay) exportPlay.onclick = () => downloadJson("civ6-playtest.json", JSON.stringify({
-    format: "civ6-local-playtest", version: 1, build: BUILD_INFO, records: playRecords }, null, 2));
+  if (exportPlay) exportPlay.onclick = () => {
+    $("record-count").textContent="当前窗口记录 "+playRecords.length+" 条（最多保留最近 100 条）。";
+    ($("feedback") as HTMLDialogElement).showModal();
+  };
+  $("download-feedback").onclick=()=>downloadJson("civ6-playtest.json", JSON.stringify({
+    format:"civ6-local-playtest",version:2,build:BUILD_INFO,records:playRecords,
+    feedback:{difficulty:($("difficulty") as HTMLSelectElement).value,comment:($("comment") as HTMLTextAreaElement).value}
+  },null,2));
   const treeBoard = document.querySelector<HTMLElement>(".tree-board");
   if (treeBoard) {
     $("tree-search").oninput = $("tree-focus").onchange = () => filterResearch(true);
@@ -1361,7 +1431,7 @@ function wire() {
     push(); app.board = next; render();
   };
   const retry = document.getElementById("retry");
-  if (retry) retry.onclick = () => startLevel(app.level!.关卡id);
+  if (retry) retry.onclick = () => startLevel(app.level!.关卡id,app.level?.关卡id==="CUSTOM"?app.level:undefined);
   const tolist = document.getElementById("tolist");
   if (tolist) tolist.onclick = () => { recordRun("返回关卡表"); setMode("挑战"); };
   $("levellist").onclick = event => {
@@ -1535,13 +1605,16 @@ document.querySelectorAll<HTMLElement>(".tab").forEach((t) => {
 $("map").oncontextmenu = event => { event.preventDefault(); cancelTool(); };
 // 首页按钮使用事件委托，避免入口内容被重绘或旧缓存部分加载时丢失绑定。
 document.addEventListener("click", (event) => {
+  const id=(event.target as Element)?.closest<HTMLElement>("[data-review]")?.dataset.review;
+  const lv=id && levels.find(l=>l.关卡id===id);
+  if(lv) return openReview(lv,app.level?"last":"best");
   if ((event.target as Element)?.closest("[data-practice]")) return startPractice(rules,$("practice") as HTMLDialogElement);
   const target = (event.target as Element | null)?.closest<HTMLElement>("[data-enter-mode]");
   const mode = target?.dataset.enterMode;
   if (mode === "自由" || mode === "挑战") enterMode(mode);
 });
 document.addEventListener("keydown", event => {
-  if (($("practice") as HTMLDialogElement).open) return;
+  if (document.querySelector("dialog[open]")) return;
   const playing = !$("app-shell").hidden && (app.mode==="自由" || !!app.level) && !document.querySelector(".modal:not([hidden])");
   if (playing && (event.ctrlKey || event.metaKey) && !(event.target as Element)?.closest("input,select,textarea,[contenteditable]")) {
     const k = event.key.toLowerCase();
@@ -1585,3 +1658,31 @@ document.getElementById("settings")?.setAttribute("aria-label", "设置");
 document.querySelectorAll<HTMLElement>("[data-build-version]").forEach(el => {
   el.textContent = `v${BUILD_INFO.version} · ${BUILD_INFO.revision} · ${BUILD_INFO.terrainArt ? "地形素材版" : "矢量地图版"}`;
 });
+// 分享仅编码生成器参数。打开时仍须确认，按选中的候选种子生成一次。
+function openShare() {
+  const hash=location.hash;
+  const id=hash.startsWith("#level=") ? hash.slice(7) : "";
+  if(id && levels.some(l=>l.关卡id===id && l.可开始)) {
+    enterMode("挑战"); startLevel(id); return;
+  }
+  if (!hash.startsWith("#map=")) return;
+  const config=readSeed(hash);
+  const dialog=$("seed-dialog") as HTMLDialogElement;
+  dialog.onclose=()=>history.replaceState(null,"",location.pathname+location.search);
+  dialog.innerHTML='<h2>分享地图</h2><p id="seed-info"></p><form method="dialog"><button>返回首页</button></form>';
+  dialog.showModal();
+  if (!config) { $("seed-info").textContent="参数无效或地图版本不兼容。"; return; }
+  $("seed-info").textContent=config.cityCount+" 城 · 种子 "+config.seed+"。载入将替换自由局面，保留你的文明与研究，可撤销。";
+  dialog.insertAdjacentHTML("beforeend",'<button id="seed-load">载入分享地图</button>');
+  $("seed-load").onclick=()=>{
+    try {
+      const result=generateSandboxMap(rules,config,{maxAttempts:1,context:app.board});
+      const board=mergeGeneratedBoard(app.board,result.board);
+      dialog.close();
+      enterMode("自由");
+      applyPlan({board,mapInitialBoard:board,mapConfigDraft:config,mapReport:result.report,
+        selectedCity:board.城市?.[0]?.id??"A",randomSeed:config.seed});
+    } catch { $("seed-info").textContent="无法重现地图，请检查链接或生成器版本。"; }
+  };
+}
+openShare();
